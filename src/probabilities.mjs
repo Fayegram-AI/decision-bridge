@@ -1,5 +1,6 @@
 import { requireCondition as check } from './errors.mjs';
 import { jsonNodeLimit } from './json-limits.mjs';
+import { isRecord } from './runtime-types.mjs';
 
 // Internal result provenance: downstream policies reuse the bridge's validated
 // pre-dispatch snapshot without trusting result metadata or re-reading providers.
@@ -7,8 +8,7 @@ export const resultValidationPolicies = new WeakMap();
 
 /** Rounding allowance is selected by a provider contract, never response metadata. */
 export function validateResultOptions(options) {
-    check(options !== null && typeof options === 'object' && !Array.isArray(options) &&
-        [Object.prototype, null].includes(Object.getPrototypeOf(options)) &&
+    check(isRecord(options) &&
         Object.getOwnPropertySymbols(options).length === 0 &&
         Object.entries(Object.getOwnPropertyDescriptors(options)).every(([key, descriptor]) =>
             ['native', 'nullableUsage', 'probabilityDecimalPlaces', 'maxJsonNodes'].includes(key) && descriptor.enumerable && 'value' in descriptor),

@@ -20,7 +20,7 @@ const extraction = fetchImpl => createExtractionProvider({ type: 'openrouter-ext
 test('OpenRouter routes canonicalize request models and retain request-selected model support', async () => {
     for (const extracting of [false, true]) for (const hasDefault of [false, true]) {
         let calls = 0;
-        const model = extracting ? 'cloudflare/clairic' : 'google/gemini-decision-1';
+        const model = hasDefault ? (extracting ? 'cloudflare/clairic' : 'google/gemini-decision-1') : 'vendor/future';
         const router = (extracting ? createExtractionRouter : createDecisionRouter)({ defaultRoute: 'p', routes: {
             p: { config: { type: extracting ? 'openrouter-extraction' : 'openrouter-decisions',
                 ...(hasDefault ? { model } : {}), apiKey: 'fixture', fetchImpl: async (_url, init) => {
@@ -33,7 +33,9 @@ test('OpenRouter routes canonicalize request models and retain request-selected 
         const request = { model: ' ' + model + ' ', ...(extracting ? { fields: { q: { type: 'text' } }, images: [image] }
             : { questions, input: [{ type: 'document', dataUrl: 'data:text/csv;base64,YQ==' }] }) };
         const snapshot = structuredClone(request);
-        assert.equal(router.inspect(request).selectedRoute, 'p');
+        const inspection = router.inspect(request);
+        assert.equal(inspection.selectedRoute, 'p');
+        assert.equal(inspection.routes[0].modelSupport, 'unverified');
         assert.equal(calls, 0);
         await router[extracting ? 'extract' : 'evaluate'](request);
         assert.equal(calls, 1);
@@ -125,10 +127,11 @@ for (const kind of ['decision', 'extraction']) test(`OpenRouter ${kind} recovery
     const extracting = kind === 'extraction';
     const request = extracting ? { state: 'Ada', fields: { q: { type: 'text' } } } : { state: 'Evidence', questions };
     const response = { model: 'served', answers: { q: extracting ? { type: 'text', value: 'Ada' } : { type: 'noul', noul: 0.5 } }, usage };
-    for (const status of [429, 503, 402, 500, 502]) {
+    for (const status of [429, 503, 400, 402, 500, 502]) {
         const calls = [];
         const config = name => ({ type: extracting ? 'openrouter-extraction' : 'openrouter-decisions', model: 'vendor/model', apiKey: 'fixture',
             fetchImpl: async (_url, init) => {
+                if (init.method === 'GET') return Response.json({ data: [] });
                 calls.push(name); assert.equal(JSON.parse(init.body).provider.allow_fallbacks, false);
                 return name === 'a' ? Response.json({ error: { code: status, message: 'private upstream input' } },
                     { status, headers: { 'retry-after': '2' } }) : Response.json(response);

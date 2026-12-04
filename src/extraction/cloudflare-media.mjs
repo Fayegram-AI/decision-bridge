@@ -6,25 +6,21 @@ import { isRecord } from '../validation.mjs';
 const MiB = 1024 * 1024;
 const PDF_MIME = 'application/pdf';
 
-export const DEFAULT_EXTRACTION_REQUEST_BYTES = 8 * MiB;
+const DEFAULT_EXTRACTION_REQUEST_BYTES = 8 * MiB;
 
-/** The hosted PDF body ceiling also applies to Workers AI binding requests. */
-export function extractionRequestLimit(request, ceiling = DEFAULT_EXTRACTION_REQUEST_BYTES) {
-    return request.documents?.length ? Math.min(ceiling, 16 * MiB) : ceiling;
+/** Cap the serialized REST or binding body independently of decoded media. */
+export function extractionRequestLimit(ceiling = DEFAULT_EXTRACTION_REQUEST_BYTES) {
+    return Math.min(ceiling, 16 * MiB);
 }
 
 /** Check embedded media structure and, for Workers AI, hosted attachment limits. */
-export function validateExtractionMedia({ images = [], documents = [] }, { enforcePdfLimits = false } = {}) {
-    if (documents.length === 0) {
-        validateCloudflareImages(images);
-        return;
-    }
-    if (enforcePdfLimits) check(images.length + documents.length <= 4, 'PDF extraction accepts up to four image and document entries.');
+export function validateExtractionMedia({ images = [], documents = [] }, { enforceLimits = false, allowRotation = false, checkImageHeaders = false } = {}) {
+    if (enforceLimits) check(images.length + documents.length <= 4, 'Extraction accepts up to four image and document entries.');
     let total = 0;
-    const countBytes = enforcePdfLimits ? size => {
-        check(size <= 4 * MiB, 'PDF extraction attachments must be at most 4 MiB each.', 'REQUEST_TOO_LARGE');
+    const countBytes = enforceLimits ? size => {
+        check(size <= 4 * MiB, 'Extraction attachments must be at most 4 MiB each.', 'REQUEST_TOO_LARGE');
         total += size;
-        check(total <= 8 * MiB, 'PDF extraction attachments must total at most 8 MiB.', 'REQUEST_TOO_LARGE');
+        check(total <= 8 * MiB, 'Extraction attachments must total at most 8 MiB.', 'REQUEST_TOO_LARGE');
     } : undefined;
     for (const document of documents) {
         let payload, size;
@@ -43,6 +39,5 @@ export function validateExtractionMedia({ images = [], documents = [] }, { enfor
         countBytes?.(size);
         check(atob(payload.slice(0, 8)).startsWith('%PDF-'), 'Cloudflare extraction documents require a PDF header.');
     }
-    // Check PDF requests' image headers after the candidate applies its attachment budget.
-    validateCloudflareImages(images, { checkBytes: countBytes, checkHeader: enforcePdfLimits });
+    validateCloudflareImages(images, { checkBytes: countBytes, checkHeader: checkImageHeaders, allowRotation });
 }

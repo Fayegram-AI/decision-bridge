@@ -22,6 +22,15 @@ const answer = (await extractor.extract(documentRequest)).extraction.answers.amo
 const value: number | null = answer.value;
 const span: readonly [number, number] | null | undefined = answer.span;
 const openRouter = new OpenRouterExtractionProvider({ model: 'vendor/model' });
+openRouter.validate({ state: 'color', fields: { color: { type: 'text' } }, options: {} });
+// @ts-expect-error OpenRouter forecasts require an interval as well as a horizon.
+openRouter.createExtraction({ state: 'invoice', fields: { sales: { type: 'forecast', min: 0, max: 10, horizon: 1 } } });
+// @ts-expect-error Common OpenRouter requests cannot carry Cloudflare inference settings.
+openRouter.validate({ state: 'color', fields: { color: { type: 'text' } }, options: { return_state_text: false } });
+// @ts-expect-error Computed fields are specific to direct Clairic.
+openRouter.createExtraction({ state: '4+5', fields: { total: { type: 'compute' } } });
+// @ts-expect-error OpenRouter media conversion cannot represent a rotation.
+openRouter.validate({ state: 'color', fields: { color: { type: 'text' } }, images: [{ content_type: 'image/png', base64: 'AAAA', rotation: 0 }] });
 // @ts-expect-error OpenRouter accepts PDFs as assets on createExtraction().
 openRouter.extract(documentRequest);
 // @ts-expect-error The Cloudflare document object requires application/pdf.

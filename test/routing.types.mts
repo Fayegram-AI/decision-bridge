@@ -1,5 +1,5 @@
 import { createDecisionRouter, createExtractionRouter, evaluateRoutedBatch, extractRoutedBatch,
-    type RoutingMetadata, type RoutingInspection } from '../src/routing/index.mjs';
+    type ExtractionRouter, type RoutingMetadata, type RoutingInspection } from '../src/routing/index.mjs';
 import { noul, choice, type DecisionError } from '../src/index.mjs';
 
 const router = createDecisionRouter({ defaultRoute: 'auto', routes: {
@@ -7,16 +7,36 @@ const router = createDecisionRouter({ defaultRoute: 'auto', routes: {
     native: { config: { type: 'openai-decisions', model: 'luna', apiKey: 'compile-only' } },
 }, onAmbiguity: question => ({ action: 'select', route: question.candidates[0]!.id }) });
 const request = { state: 'compile-only', questions: { valid: noul('True?'), route: choice('Choose', { a: null, b: null }) } };
-const report: RoutingInspection = router.inspect(request);
+const defaults = { route: undefined, candidates: undefined, labels: undefined, routingDescription: undefined,
+    onAmbiguity: undefined, clarify: undefined, signal: undefined, timeoutMs: undefined };
+const report: RoutingInspection = router.inspect(request, defaults);
 const result = await router.evaluate(request, { route: 'auto', labels: ['priority'] });
 const noun: number = result.answers.valid.noul;
 const label: 'a' | 'b' = result.answers.route.choice;
 const metadata: RoutingMetadata = result.meta.routing;
-const batch = await evaluateRoutedBatch(router, [request]);
+const batch = await evaluateRoutedBatch(router, [request], { ...defaults, concurrency: undefined, stopOnError: undefined });
 if (batch[0]?.ok) { const value: number = batch[0].result.answers.valid.noul; void value; }
 const extraction = createExtractionRouter({ routes: { native: { config: { type: 'cloudflare-extraction', apiKey: 'compile-only', accountId: 'account' } } }, defaultRoute: 'native' });
 const extracted = await extraction.extract({ state: 'total 12', fields: { total: { type: 'number' } } });
 const amount: number | null = extracted.extraction.answers.total.value;
+declare const mixedRouter: ExtractionRouter, fieldKind: 'compute' | 'number';
+const mixed = await mixedRouter.extract({ state: '12', fields: { total: { type: fieldKind } } });
+const mixedAmount: number | null = mixed.extraction.answers.total.value;
+// @ts-expect-error OpenRouter can serve the numeric variant and omit truncated.
+const guaranteedTruncation: boolean = mixed.extraction.truncated;
+const structured = await extraction.extract({ state: '12', fields: { total: { type: 'compute' } } });
+const directOnly: 'cloudflare-extraction' = structured.meta.provider;
+void [mixedAmount, guaranteedTruncation, directOnly];
+type IndexedNumberField = { readonly type: 'number'; readonly [option: string]: unknown };
+declare const indexedNumber: IndexedNumberField;
+const indexedResult = await mixedRouter.extract({ state: '12', fields: { total: indexedNumber } });
+const indexedAmount: number | null = indexedResult.extraction.answers.total.value;
+// @ts-expect-error An index signature allows a portable number field. OpenRouter may omit truncated.
+const indexedTruncation: boolean = indexedResult.extraction.truncated;
+declare const printedNumber: IndexedNumberField & { readonly source_only: true };
+const printedResult = await mixedRouter.extract({ state: '12', fields: { total: printedNumber } });
+const printedProvider: 'cloudflare-extraction' = printedResult.meta.provider;
+void [indexedAmount, indexedTruncation, printedProvider];
 await extractRoutedBatch(extraction, [{ state: '12', fields: { total: { type: 'number' } } }]);
 const error = null as unknown as DecisionError;
 const details: RoutingMetadata | undefined = error.routing;

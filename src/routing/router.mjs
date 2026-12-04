@@ -1,12 +1,14 @@
 // Shared operation-independent state machine; existing bridges own result validation.
 import { optionsObject } from '../options.mjs';
+import { validateSignal } from '../async.mjs';
 import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { validateRequestStructure, cloneJson, freezeJson } from '../validation.mjs';
 import { validateExtractionStructure } from '../extraction/validation.mjs';
 import { routerOptions, ids, integer } from './configuration.mjs';
 import { createTargets } from './targets.mjs';
 import { eligible, inspection, selectorReadiness, assertRequired, noEligible } from './eligibility.mjs';
-import { refreshEligibility } from './preflight.mjs';
+import { refreshEligibility, candidateDiagnostics } from './preflight.mjs';
+import { openRouterCatalog } from './openrouter-catalog.mjs';
 import { routingBudget } from './budget.mjs';
 import { selectRoute } from './selection.mjs';
 import { executeSelected, observe } from './execution.mjs';
@@ -20,14 +22,17 @@ export function makeRouter(input, operation) {
     const registry = createTargets(options);
     const policy = options.auto;
     const cooldowns = new Map();
-    const state = { options, registry, policy, cooldowns, operation };
+    const catalog = openRouterCatalog(registry, policy, operation);
+    const state = { options, registry, policy, cooldowns, operation, catalog };
     // Neutral admission accepts the largest contract; candidate preflights enforce their own limits.
     const structure = operation === 'decision' ? value => validateRequestStructure(value, { maxJsonNodes: MAX_JSON_NODES })
         : value => validateExtractionStructure(value, { allowZeroThreshold: true, numericListInteger: true });
     function callOptions(value) {
         optionsObject(value, CALL_FIELDS, 'Routing call options');
         const { signal, onAmbiguity, ...json } = value;
-        const call = { ...cloneJson(json, 'routing call options', 'CONFIGURATION_ERROR'), signal, onAmbiguity };
+        validateSignal(signal);
+        const supplied = Object.fromEntries(Object.entries(json).filter(([, setting]) => setting !== undefined));
+        const call = { ...cloneJson(supplied, 'routing call options', 'CONFIGURATION_ERROR'), signal, onAmbiguity };
         const route = call.route ?? options.defaultRoute;
         check(route !== undefined && (route === 'auto' ? !!policy : registry.has(route)), 'Select a configured route or set defaultRoute.', 'CONFIGURATION_ERROR');
         if (call.candidates !== undefined) {
@@ -88,7 +93,7 @@ export function makeRouter(input, operation) {
                 }
                 report = await refreshEligibility(state, ticket.request, call, signal, { direct });
                 ticket.report = report;
-                ticket.diagnostics.candidates = report.entries.map(({ id, status, code }) => ({ id, status, ...(code ? { code } : {}) }));
+                ticket.diagnostics.candidates = candidateDiagnostics(report);
                 if (!report.verified.length) noEligible(report);
             });
             return ticket;
@@ -111,7 +116,7 @@ export function makeRouter(input, operation) {
         inspect(input, value = {}) {
             const call = callOptions(value);
             const request = structure(input);
-            return inspection(registry, policy, request, operation, call, cooldowns, !!options.prepare, call.route, !!callback(call));
+            return inspection(registry, policy, request, operation, call, cooldowns, !!options.prepare, call.route, !!callback(call), catalog);
         },
         [operation === 'decision' ? 'evaluate' : 'extract']: async (input, call = {}) => execute(await prepare(input, call)),
     });

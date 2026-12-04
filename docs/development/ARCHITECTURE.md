@@ -95,7 +95,7 @@ See [OpenAI model selection](../guides/OPENAI_DECISIONS.md#model-selection).
 | `src/providers/jev-profile.mjs`, `src/providers/jev-preflight.mjs`, `src/providers/jev-images.mjs` | Jev experimental policy, common/native assets, and image preflight |
 | `src/providers/decisions-input.mjs`, `src/providers/decisions-codec.mjs` | Context-specific Decisions content/cache validation and lossless common/native encoding |
 | `src/providers/cloudflare-transport.mjs` | Shared decision/extraction REST and binding authentication, dispatch and diagnostics |
-| `src/providers/openrouter-*.mjs` | Native Decisions, common projection, model profiles, assets, routing preferences and shared transport |
+| `src/providers/openrouter-*.mjs` | Native Decisions, common projection, media and asset encoding, routing preferences and shared transport |
 | `src/providers/gemini-*.mjs` | Gemini model/MIME profile, native validation, common projection, confidence/usage checks and safety errors |
 | `src/extraction/` | Cloudflare and OpenRouter providers, field/request/response validation, common batches and declarations |
 | `src/live/` | Live protocol validation, bounded correlation state, supplied-connection controller and declarations |

@@ -133,8 +133,8 @@ own data-handling policy. No logging or telemetry is enabled by default.
 
 ## Extraction and Live
 
-Clairic preserves native nulls, empty lists and the `truncated` flag in a successful
-extraction envelope; truncation is not converted into a decision-style failure.
+Clairic returns a successful extraction envelope for incomplete generation. Check
+`truncated` and individual answers’ `valid` and `complete` flags when present.
 The application decides whether that extraction is sufficient for its task.
 OpenRouter extraction preserves optional `truncated` and nullable `state_text`
 without adding Clairic defaults; omitted values remain absent.

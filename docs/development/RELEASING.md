@@ -6,13 +6,15 @@ Tests and development scripts remain in the source repository.
 
 ## Verify source and package contents
 
-From a clean source checkout, verify the code and build the installable artifact:
+From a clean source checkout, complete the [browser setup](TESTING.md#real-browser-package-checks),
+verify the code, and exercise the installable artifact.
 
 ```text
 npm run check
 npm run test:coverage
 npm run typecheck
 npm run build
+npm run test:browser
 ```
 
 `npm run build` packages the source, verifies the package, and writes
@@ -24,6 +26,7 @@ To verify an existing package archive, run:
 
 ```text
 node scripts/package-smoke.mjs --tarball release/fayegram-ai-decision-bridge-VERSION.tgz
+npm run test:browser -- --tarball "release/fayegram-ai-decision-bridge-VERSION.tgz"
 ```
 
 Review the changelog, API examples, compatibility notes, license, and package

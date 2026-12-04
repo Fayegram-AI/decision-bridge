@@ -5,6 +5,76 @@ import { createDecisionRouter, evaluateRoutedBatch } from '../src/routing/index.
 import { DecisionError } from '../src/errors.mjs';
 import { registry, worker, selector, routingRequest as request } from './routing-fixtures.mjs';
 
+test('routed batches give each row its own node and nesting budgets before preparation', async () => {
+    let prepared = 0;
+    const router = createDecisionRouter({ defaultRoute: 'a', routes: { a: { provider: worker('a') } },
+        prepare() { prepared++; return request; } });
+    let deepState = 'leaf';
+    for (let level = 0; level < 99; level++) deepState = [deepState];
+    const wide = { ...request, state: Array(100000).fill(0) };
+    const rows = await evaluateRoutedBatch(router, [{ ...request, state: deepState }, wide, wide]);
+    assert.deepEqual(rows.map(row => row.ok), [true, true, true]);
+    assert.equal(prepared, 3);
+    await assert.rejects(evaluateRoutedBatch(router, [{ ...request, state: [deepState] }]), { code: 'VALIDATION_ERROR' });
+    assert.equal(prepared, 3);
+});
+
+test('inspection, single and batch routing preserve provider-sized requests through dispatch', async () => {
+    const received = [];
+    const provider = worker('wide', input => {
+        received.push(input.state);
+        return { model: input.model, answers: { yes: { type: 'noul', noul: 0.5 } },
+            usage: { input_tokens: 1, output_tokens: 1 } };
+    }, { maxJsonNodes: 1000000 });
+    const router = createDecisionRouter({ defaultRoute: 'wide', routes: { wide: { provider } }, workTimeoutMs: 120000 });
+    const wide = Array(200001).fill(0);
+    wide[0] = 'first';
+    wide[wide.length - 1] = 'last';
+    let deep = 'leaf';
+    for (let i = 0; i < 99; i++) deep = [deep];
+
+    for (const state of [wide, deep]) {
+        const input = { ...request, state };
+        assert.equal(router.inspect(input).selectedRoute, 'wide');
+        assert.equal(received.length, 0);
+        assert.equal((await router.evaluate(input)).answers.yes.noul, 0.5);
+        const records = await evaluateRoutedBatch(router, [input]);
+        assert.equal(records.length, 1);
+        assert.equal(records[0].result.answers.yes.noul, 0.5);
+        assert.deepEqual(received, [state, state]);
+        received.length = 0;
+    }
+    const invalid = { ...request, state: [deep] };
+    assert.throws(() => router.inspect(invalid), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(router.evaluate(invalid), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(evaluateRoutedBatch(router, [request, invalid]), { code: 'VALIDATION_ERROR' });
+    assert.equal(received.length, 0);
+});
+
+test('routed batch snapshots reject malformed array containers without reading getters', async () => {
+    let reads = 0;
+    const accessor = Object.defineProperty([request], 0, { get() { reads++; return request; } });
+    const router = createDecisionRouter(registry());
+    for (const inputs of [accessor, new Array(1), Object.assign([request], { extra: 1 }), Object.assign([request], { [Symbol()]: 1 })]) {
+        await assert.rejects(evaluateRoutedBatch(router, inputs), { code: 'VALIDATION_ERROR' });
+    }
+    assert.equal(reads, 0);
+});
+
+test('omitted and undefined routing options use the same defaults for inspection, single calls and batches', async () => {
+    const router = createDecisionRouter(registry({ priority: ['a'] }));
+    const options = { route: undefined, labels: undefined, candidates: undefined, timeoutMs: undefined };
+    assert.deepEqual(router.inspect(request, options), router.inspect(request));
+    assert.equal((await router.evaluate(request, options)).meta.routing.selectedRoute, 'a');
+    assert.equal((await evaluateRoutedBatch(router, [request], options))[0].result.meta.routing.selectedRoute, 'a');
+    assert.throws(() => router.inspect(request, { unrelated: undefined }), { code: 'CONFIGURATION_ERROR' });
+    assert.throws(() => router.inspect(request, { labels: [undefined] }), { code: 'CONFIGURATION_ERROR' });
+    const invalid = { signal: { aborted: false } };
+    assert.throws(() => router.inspect(request, invalid), { code: 'CONFIGURATION_ERROR' });
+    await assert.rejects(router.evaluate(request, invalid), { code: 'CONFIGURATION_ERROR' });
+    await assert.rejects(evaluateRoutedBatch(router, [], invalid), { code: 'CONFIGURATION_ERROR' });
+});
+
 test('routed batches snapshot candidate and label constraints before asynchronous preparation', async () => {
     const router = createDecisionRouter(registry({ priority: ['a'], rules: [
         { effect: 'require', when: { labels: ['restricted'] }, routes: ['b'] },

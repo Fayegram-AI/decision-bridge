@@ -6,8 +6,8 @@ runtime code and documentation, but does not contain tests or development script
 ## Automated code and package checks
 
 Use Node.js 22.16 or newer. Runtime code has zero npm dependencies. Run
-`npm ci --ignore-scripts` to install the pinned development tools: TypeScript
-5.8.3, the official Workers declarations, and the configuration-schema validator.
+`npm ci --ignore-scripts` to install the pinned development tools, including
+TypeScript, the official Workers declarations, Ajv, Vite and Playwright.
 Source and installed-consumer type checks use the same local compiler.
 
 | Command | Verification |
@@ -18,6 +18,7 @@ Source and installed-consumer type checks use the same local compiler.
 | `npm run typecheck` | Positive and expected-negative TypeScript API contracts |
 | `npm run test:package` | Pack, offline install, root/custom/extraction/Live/routing exports and types, browser-safe imports, presets/modules, contents and docs |
 | `npm run build` | Retain a versioned npm tarball after checking its offline installation |
+| `npm run test:browser` | Build a consumer from the retained tarball and run it in Chromium, Firefox and WebKit |
 | `npm run verify` | Source checks, tests, type contracts, and package smoke check |
 
 `verify` is a convenience command for routine changes. It already runs `npm test`
@@ -33,6 +34,26 @@ of functions. CI runs on Linux, Windows and
 macOS with Node 22.16 and Node 24; check its results for the commit being released.
 The subprocess SIGINT test is skipped on Windows. When changing signal handling,
 also verify cancellation from a native Windows console.
+
+## Real-browser package checks
+
+From the source checkout, install the matching browser binaries once and repeat
+the installation when Playwright changes. On Linux machines that need system
+libraries, add `--with-deps` to the Playwright installation command.
+
+```text
+npm exec -- playwright install chromium firefox webkit
+npm run build
+npm run test:browser
+```
+
+To check an existing archive, use `npm run test:browser -- --tarball "path to/package.tgz"`.
+The command installs the selected archive offline into a temporary application,
+builds it with Vite, and serves synthetic responses on loopback. It prints
+the installed version, archive SHA-256, browser versions and scenario outcomes.
+Expect 27 passes covering page and worker routing, native fetch, iframe inputs,
+cancellation and invalid values. `test:package` exercises browser-safe imports under Node.
+The Ubuntu Node 24 CI job also runs the real browsers on pull requests and pushes to main.
 
 ## Suite ownership
 
@@ -52,7 +73,7 @@ also verify cancellation from a native Windows console.
 - `gemini*.test.mjs`, `gemini.types.mts`: native/common Google requests, media/MIME/resolution rules, byte/node budgets, confidence/usage/refusals, credential lookup, CLI/schema parity, routing and type contracts.
 - `jev*.test.mjs`: native/common assets, reference substitution, boxes, opt-ins, nullable usage and CLI behavior.
 - `capability-expansion.test.mjs`: conversation/tool history, remote images, cache controls, extension revalidation, service-limit ownership and safe rejection diagnostics.
-- `extraction.test.mjs`: Clairic and Clairic Flash, nine field types, PDF preflight and attachment limits, REST/binding dispatch, nullable spans, and batch model metadata.
+- `extraction.test.mjs` and `clairic-structured.test.mjs` cover Clairic field types, media limits, REST and binding dispatch, structured answers, saved-result validation and route eligibility.
 - `live.test.mjs`: commands/acknowledgements, configuration history, transcript ordering, unmatched/stale/duplicate results, observer isolation and lifecycle cleanup.
 - `expansion-cli.test.mjs`: extraction commands, model selection in generated profiles, PDF and JSONL requests, provider switching, and offline Live validation and replay.
 - `routing*.test.mjs`: eligibility, deterministic/model selection, clarification, preparation, budgets, recovery/cooldowns, batch snapshots and registry CLI behavior.

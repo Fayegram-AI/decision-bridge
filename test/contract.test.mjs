@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { createBridge, createProvider, choice, noul, score, decideChoice, validateRequest, validateResult, evaluateBatch, JevProvider } from '../src/index.mjs';
 import { request, response, jsonResponse, copy } from './fixtures.mjs';
 
@@ -11,6 +12,15 @@ test('standalone request validation requires a request model or explicit default
     assert.equal(validateRequest(request, 'chosen-model').model, 'chosen-model');
     assert.equal(validateRequest({ ...request, model: 'request-model' }, 'chosen-model').model, 'request-model');
     assert.equal(validateRequest({ ...request, model: 'request-model' }).model, 'request-model');
+});
+
+test('request and result validation accept ordinary data from another realm', () => {
+    const foreign = runInNewContext('JSON.parse(input)', { input: JSON.stringify(request) });
+    const validated = validateRequest(foreign, 'fixture');
+    assert.deepEqual(validated, validateRequest(request, 'fixture'));
+    assert.doesNotThrow(() => validateResult(response, validated.questions, runInNewContext('({})')));
+    const foreignInstance = runInNewContext('new (class Field {})()');
+    assert.throws(() => validateRequest({ ...request, state: foreignInstance }, 'fixture'), { code: 'VALIDATION_ERROR' });
 });
 
 test('provider factory rejects implicit selection before resolving credentials', () => {

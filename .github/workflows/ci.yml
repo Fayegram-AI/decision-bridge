@@ -7,7 +7,7 @@ permissions:
 jobs:
   verify:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -26,3 +26,8 @@ jobs:
       - run: npm run test:coverage
       - run: npm run typecheck
       - run: npm run build
+      - name: Verify the built package in Chromium, Firefox and WebKit
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        run: |
+          npm exec -- playwright install --with-deps chromium firefox webkit
+          npm run test:browser

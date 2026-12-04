@@ -1,5 +1,6 @@
 // Configuration contains policy only. Provider construction belongs to targets.mjs.
 import { optionsObject } from '../options.mjs';
+import { EXTRACTION_FIELD_TYPES } from '../extraction/fields.mjs';
 import { requireCondition as check } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord } from '../validation.mjs';
 
@@ -7,7 +8,7 @@ export const ROUTER_FIELDS = ['routes', 'defaultRoute', 'policyRevision', 'prepa
     'workTimeoutMs', 'clarificationTimeoutMs', 'observerTimeoutMs'];
 export const ROUTE_FIELDS = ['enabled', 'required', 'description', 'operation', 'model', 'provider', 'config',
     'factory', 'kind', 'ready', 'singleDispatch', 'allowGenerative', 'cooldownGroup'];
-export const AUTO_FIELDS = ['policy', 'candidates', 'rules', 'priority', 'selector', 'clarification', 'failover', 'cooldown'];
+export const AUTO_FIELDS = ['policy', 'candidates', 'rules', 'priority', 'selector', 'clarification', 'failover', 'cooldown', 'openRouterCatalog'];
 export const FAILURE_CLASSES = ['abstain', 'invalid-response', 'timeout', 'unavailable', 'context-too-large'];
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value);
 export function integer(value, label, maximum = 2147483647) {
@@ -25,6 +26,10 @@ export function autoPolicy(value, concreteIds) {
     optionsObject(policy, AUTO_FIELDS, 'Auto route');
     check(['deterministic', 'decision-assisted'].includes(policy.policy), 'Choose an auto policy.', 'CONFIGURATION_ERROR');
     ids(policy.candidates, 'auto.candidates');
+    if (policy.openRouterCatalog !== undefined && policy.openRouterCatalog !== false) {
+        optionsObject(policy.openRouterCatalog, ['ttlMs'], 'OpenRouter catalog');
+        if (policy.openRouterCatalog.ttlMs !== undefined) integer(policy.openRouterCatalog.ttlMs, 'openRouterCatalog.ttlMs');
+    }
     const references = [...policy.candidates];
     if (policy.priority !== undefined) { ids(policy.priority, 'auto.priority'); references.push(...policy.priority); }
     if (policy.rules !== undefined) {
@@ -44,7 +49,7 @@ export function autoPolicy(value, concreteIds) {
             }
             for (const [key, allowed] of Object.entries({ modalities: ['text', 'image', 'audio', 'video', 'document'],
                 questionTypes: ['choice', 'noul', 'score', 'box'],
-                fieldTypes: ['text', 'number', 'date', 'time', 'datetime', 'duration', 'list', 'estimate', 'forecast'] })) {
+                fieldTypes: EXTRACTION_FIELD_TYPES })) {
                 check(rule.when[key] === undefined || rule.when[key].every(item => allowed.includes(item)), 'Unknown rule fact.', 'CONFIGURATION_ERROR');
             }
         }

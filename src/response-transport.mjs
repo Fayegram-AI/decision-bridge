@@ -1,9 +1,12 @@
 import { optionsObject } from './options.mjs';
 import { DecisionError, requireCondition as check } from './errors.mjs';
 import { deadline, withSignal } from './async.mjs';
+import { isPlatformInstance } from './runtime-types.mjs';
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504, 529]);
 const MAX_BYTES = 64 * 1024 * 1024;
+export const DEFAULT_TIMEOUT_MS = 30000;
+export const DEFAULT_RESPONSE_BYTES = 8 * 1024 * 1024;
 const UTF8_ENCODER = new TextEncoder();
 // Inspect actual byte-view slots; custom chunks can shadow byteLength or toStringTag.
 const BYTE_VIEW_PROTOTYPE = Object.getPrototypeOf(Uint8Array.prototype);
@@ -134,8 +137,8 @@ export class JsonResponseTransport {
     #errorDecoder;
     #responseMetadata;
 
-    constructor({ secrets = [], timeoutMs = 30000, maxRetries = 2,
-        maxRequestBytes = 8 * 1024 * 1024, maxResponseBytes = 8 * 1024 * 1024,
+    constructor({ secrets = [], timeoutMs = DEFAULT_TIMEOUT_MS, maxRetries = 2,
+        maxRequestBytes = 8 * 1024 * 1024, maxResponseBytes = DEFAULT_RESPONSE_BYTES,
         errorDecoder, responseMetadata, requestByteCeiling = MAX_BYTES } = {}) {
         check(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647,
             'timeoutMs must be a positive 32-bit integer.', 'CONFIGURATION_ERROR');
@@ -175,7 +178,7 @@ export class JsonResponseTransport {
                         response = Response.json({ internalCode }, { status });
                     } else throw error;
                 }
-                check(response instanceof Response, 'Provider must return a Response.', 'INVALID_RESPONSE');
+                check(isPlatformInstance(response, Response, 'status'), 'Provider must return a Response.', 'INVALID_RESPONSE');
                 const extra = this.#responseMetadata?.(response) ?? {};
                 lastRequestId = sanitizeId(extra.requestId ?? response.headers.get('x-request-id') ??
                     response.headers.get('request-id'), this.#secrets);

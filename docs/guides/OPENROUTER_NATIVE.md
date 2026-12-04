@@ -59,51 +59,24 @@ access. Native requests can use other IDs accepted by the service.
 
 ## Common media and capability profiles
 
-All native model IDs accept the basic shared-state contract and ordered text.
-Richer common capabilities are enabled for these model profiles:
+Use the same request format with any explicit OpenRouter model ID. The SDK encodes
+ordered text, images, audio, video and documents, typed choices, labelled scores
+and box questions. `getCapabilities(model)` reports `capabilityScope: 'adapter'`.
+Its flags describe the request forms the SDK can encode for any model ID.
+OpenRouter checks whether the selected model accepts the request. See the
+[multimodal Decisions guide](https://openrouter.ai/docs/guides/community/multimodal-decisions)
+for current model coverage, placement rules and limits.
 
-| Model ID | Images | Boxes | Typed choices / labelled scores | Audio / video |
-| --- | --- | --- | --- | --- |
-| `typesafe/jev-1.13` | PNG/JPEG | No | No | No |
-| `typesafe/jev-1.14`, `~typesafe/jev-latest` | PNG/JPEG | Yes | No | No |
-| `cloudflare/clef`, `cloudflare/clef-flash` | PNG/JPEG/WebP | No | Yes | No |
-| `cloudflare/clef-omni` | PNG/JPEG/WebP | No | Yes | Yes |
-| `openai/gpt-6-luna-decisions` | PNG/JPEG/WebP | No | Yes | No |
-| `google/gemini-decision-1` | Any inline `image/*`, HTTPS images | No | No | Inline audio; inline/HTTPS video |
-| `scaledown/classify-1` | PNG/JPEG/TIFF | No | No | No |
-| `heygen/heygen-decision-1`, `heygen/heygen-decision-1-turbo` | PNG/JPEG/WebP | No | No | No |
-| `baseten/joey-1`, `baseten/mammoth-1`, `baseten/elephant-1` | PNG/JPEG/WebP | No | No | No |
-| `liquid/d1`, `liquid/d1.1`, `liquid/d1-ultra`, `~liquid/d1-latest`, `~liquid/d1-ultra-latest` | PNG/JPEG/WebP | No | No | No |
-| `morph/reflex` | PNG/JPEG/WebP | No | No | No |
-| `perplexity/pplx-decider-v1.2`, `perplexity/pplx-decider-flash-v1.2`, `perplexity/pplx-decider-v1.3:free`, `perplexity/pplx-decider-flash-v1.3:free`, `~perplexity/pplx-decider-latest`, `~perplexity/pplx-decider-flash-latest` | PNG/JPEG/WebP | No | No | No |
+Text becomes a string in the native state array. Images use `image_url`, audio
+uses `input_audio`, video uses `video_url`, and documents use `file`. The SDK
+preserves part order and forwards HTTPS references, including signed query
+strings, without fetching them. Embedded audio uses raw base64 and a format on
+the wire. Image `detail` accepts `auto`, `low` or `high`. The OpenRouter adapter
+has no common `resolution` setting. See the [CSV example](../../examples/openrouter-media.mjs).
 
-Ordered input retains its order. Native text items are strings, images use
-`image_url` parts with embedded data URLs, audio uses `input_audio` with raw
-base64 and a format, and video uses `video_url` with an embedded data URL.
-Google's profile also accepts HTTPS images and video. Remote audio and
-Responses-style `input_image` parts are unsupported. Image `detail` accepts
-`auto`, `low` or `high`; common `resolution` controls are unsupported through
-OpenRouter. Native media parts on known profiles are validated before dispatch.
-Only Jev images can be nested in state, instructions or criteria; other media
-belong in the top-level state array. A native `file` may also be the whole state.
-
-Common documents use `{ type: 'document', dataUrl }` or
-`{ type: 'document', url }`, encoded as native `file` parts. Google accepts PDF,
-CSV, Word (`.doc`, `.docx`), Excel (`.xls`, `.xlsx`), PowerPoint (`.ppt`, `.pptx`)
-and OpenDocument (`.odt`, `.ods`, `.odp`) MIME types. HTTPS document URLs require
-one of these filename extensions in their path; signed query strings are
-preserved. ScaleDown accepts inline PDF, PNG, JPEG and TIFF files. Its image
-parts count toward its single-document service limit. The SDK forwards media
-references without fetching them. `documentMimeTypes` reports accepted inline
-document MIME types. Document input uses common result schema version 7.
-See the [CSV example](../../examples/openrouter-media.mjs) for a complete common
-document request through Google's OpenRouter profile.
-
-Native image assets use `{ type: 'image', format: 'png' | 'jpg' | 'jpeg',
-data_base64 }`. Jev references can appear inside state, instructions or criteria,
-including substrings. Other model references must be whole items in the top-level
-state array. Every asset must be referenced. The SDK checks placement, formats,
-base64 and bounded image structure; the service applies its own media quotas.
+Native Decisions assets carry base64 PNG or JPEG images. Core validates asset
+bytes and forwards the references in state, instructions or criteria. OpenRouter
+interprets references and applies model-specific limits.
 
 ## Extractions
 
@@ -132,45 +105,27 @@ selected upstream provider documents them.
 It returns an immutable common request with a resolved model, retaining `images`
 for reuse with `extract()`, `extractBatch()` and `validateResult()`.
 
-`createExtraction()` accepts the native shape with optional `state`, `fields`,
-`assets`, `reference_date` and OpenRouter request metadata. Assets can be PNG,
-JPEG or WebP images, or `{ type: 'document', format: 'pdf', data_base64 }` PDFs,
-subject to the model's formats. Omit `state` or set it to an empty string for
-asset-only input; references are then unnecessary. With nonempty text, every
-asset must be referenced in state or field instructions.
+`createExtraction()` requires named `fields` and accepts `state`, `assets`,
+`reference_date` and OpenRouter request metadata. Assets can be PNG,
+JPEG or WebP images, or `{ type: 'document', format: 'pdf', data_base64 }` PDFs.
+Asset-only requests can omit `state` or use an empty string. OpenRouter checks
+which assets and reference positions the model accepts.
 
-Clairic accepts PNG/JPEG/WebP images, and rejects a bare asset key as state or
-field instructions when there are multiple images. ScaleDown accepts one PDF,
-PNG or JPEG asset and reads either text or that asset; omit state or use the
-sole asset key for file-only input. Mercury Decide, Schematron, Sage and
-Perplexity extraction profiles accept text only.
-
-The nine field types are text, number, date, datetime, time,
-duration, list, estimate and forecast. Forecast fields require a `horizon` from
-1 through 64 and an `interval`; `decimals` accepts 0 through 6 where supported.
-Known models enforce their field contracts:
-
-| Model | Fields and options |
-| --- | --- |
-| `cloudflare/clairic` | All nine types; optional unit labels, including text/date/time and lists; numeric lists accept `integer` and `decimals`. No `null_threshold` on list/estimate/forecast; other thresholds must be above zero. |
-| `inception/mercury-decide` | Text and text lists; no unit labels or `reference_date`. |
-| `inference-net/schematron-v2-small`, `inference-net/schematron-v2-turbo` | Text, number, date, time, datetime and lists; no unit labels, `null_threshold` or `reference_date`. |
-| `levanto/sage-2` | Text, number, date, time, datetime, duration and lists; no text/list/number unit labels, list `null_threshold` or `reference_date`. Duration units are supported. |
-| `perplexity/pplx-decider-v1.3`, `perplexity/pplx-decider-flash-v1.3` (including `:free`) | Text and text lists; no unit labels, `null_threshold` or `reference_date`. |
-| `scaledown/extract` | Text and text lists; no unit labels, `null_threshold` or `reference_date`. |
-
-Other model IDs use the general field grammar, including thresholds from zero
-through one; the service determines their support and availability.
-Forecast values are arrays of
-numbers or strings, or null; their predictive arrays and step values are validated.
+Fields use the endpoint's text, number, date, datetime, time, duration, list,
+estimate or forecast types. Forecasts require a `horizon` from 1 through 64 and
+an `interval`. Where allowed by the field type, `decimals` ranges from 0 through
+6 and `null_threshold` from 0 through 1. The SDK validates the field structure
+for every model ID. OpenRouter applies per-model field and option restrictions.
+See the [Extractions API guide](https://openrouter.ai/docs/guides/community/extractions).
 
 Results preserve omitted `truncated`, nullable `state_text` and null entries in
 optional `spans` arrays. The API does not
 insert Cloudflare defaults into native responses. `validateResult(result, commonRequest)`
 checks a saved envelope against the configured provider, model and common request's
 field contract without inference. `extractBatch()` supports both built-in extraction providers.
-For extraction model discovery, query OpenRouter's Models API directly with
-`endpoints=/api/alpha/extractions`; the SDK has no extraction listing method.
+For discovery, `await provider.listModels()` returns model cards and catalog
+metadata filtered to `/api/alpha/extractions`. Read each card's
+`architecture.input_modalities` for its advertised inputs.
 
 ## CLI and routing
 
@@ -184,9 +139,13 @@ decision-bridge extraction run native.json --native --config extract/decision.co
 Both profiles support offline validation, common/native initialization, evaluation
 and JSONL batching. Set `providerPreferences` in configuration JSON for either
 profile. Only `openrouter-decisions` accepts `api` to select its endpoint.
-`--native` selects the native request/response shape.
+`--native` selects the native request/response shape. Offline `validate` and
+eligible routes in `inspect()` report `modelSupport: 'unverified'`. A service
+rejection retains its HTTP status and `source: 'provider'`.
 
-Routing registries accept both native provider types. Upstream
+Automatic routing checks advertised inputs for both native endpoints. Its
+[catalog cache](ROUTING.md#openrouter-catalog) defaults to eight hours.
+Calling `listModels()` directly performs a separate lookup. Upstream
 `providerPreferences.allow_fallbacks` defaults to `false`. If local router
 failover is enabled, it must remain false and transport retries must remain zero,
 so the local attempt budget owns recovery. Explicit upstream fallback is available

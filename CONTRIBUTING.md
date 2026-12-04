@@ -10,9 +10,8 @@ how it fits the provider-independent contract. Report vulnerabilities through th
 private route in [SECURITY.md](SECURITY.md), not in an issue.
 
 Use a source checkout with Node.js 22.16 or newer. No build step or runtime
-dependencies are required. `npm ci --ignore-scripts` installs the pinned
-development-only TypeScript compiler, official Workers declarations, and Ajv
-configuration-schema validator from the lockfile. See the
+dependencies are required. `npm ci --ignore-scripts` installs the development
+tools from the lockfile. See the
 [testing guide](docs/development/TESTING.md).
 
 ## Understand the design
@@ -47,6 +46,9 @@ type contracts, and a clean offline installation of the npm tarball. Coverage is
 a separate command. Tests use fixtures and local servers; they do not contact
 model accounts. Package checks require npm. Run `npm run test:coverage` when
 reviewing coverage; it reruns the same functional suite.
+
+For browser or package changes, follow the [real-browser setup](docs/development/TESTING.md#real-browser-package-checks),
+run `npm run build`, then run `npm run test:browser` against the resulting tarball.
 
 Keep generated files and credentials out of commits. Maintained contributor
 documentation belongs in `docs/development/`.

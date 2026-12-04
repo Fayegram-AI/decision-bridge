@@ -335,11 +335,14 @@ test('model listing rejects list and name accessors without invoking them', asyn
     assert.equal(reads, 0);
 });
 
-test('SDK sparse batch is rejected before any paid dispatch', async () => {
+test('SDK batches reject missing rows, accessors and extra properties before dispatch', async () => {
   let calls = 0;
   const bridge = createBridge({ provider: { ...batchFixtureProvider, async evaluate(r) { calls++; return batchFixtureProvider.evaluate(r); } } });
   const requests = [one]; requests.length = 2;
-  await assert.rejects(evaluateBatch(bridge, requests), { code: 'VALIDATION_ERROR' });
+  const accessor = Object.defineProperty([one], 0, { get() { assert.fail('Unexpected getter'); } });
+  for (const rows of [requests, accessor, Object.assign([one], { extra: true })]) {
+    await assert.rejects(evaluateBatch(bridge, rows), { code: 'VALIDATION_ERROR' });
+  }
   assert.equal(calls, 0);
 });
 
