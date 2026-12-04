@@ -8,7 +8,8 @@ import { resultValidationPolicies } from '../probabilities.mjs';
 import { usageSnapshot } from './diagnostics.mjs';
 import { publicTarget, selectorRequest } from './context.mjs';
 import { localChoice, selectorReadiness, noEligible } from './eligibility.mjs';
-import { refreshEligibility } from './preflight.mjs';
+import { executionEligibility } from './preflight.mjs';
+import { preferredCandidates } from './openrouter-catalog.mjs';
 
 function failureClass(error) {
     if (error.code === 'ROUTING_AMBIGUOUS') return 'abstain';
@@ -20,8 +21,8 @@ function failureClass(error) {
 }
 
 async function refreshCandidates(ticket, state) {
-    ticket.report = await ticket.budget.run('work', signal => refreshEligibility(state, ticket.request, ticket.call, signal));
-    ticket.diagnostics.candidates = ticket.report.entries.map(({ id, status, code }) => ({ id, status, ...(code ? { code } : {}) }));
+    const report = await ticket.budget.run('work', signal => executionEligibility(ticket, state, signal));
+    ticket.report = { ...report, verified: preferredCandidates(report) };
     if (!ticket.report.verified.length) noEligible(ticket.report);
 }
 

@@ -48,7 +48,9 @@ export class JsonTransport {
             parameters.set(key, value);
         }
         const suffix = parameters.size ? `?${parameters}` : '';
-        return this.#responses.request(body, (serialized, signal) => this.#fetch(`${this.#baseURL}${path}${suffix}`, {
+        // Call as a function so native browser fetch receives its normal global receiver.
+        const fetchImpl = this.#fetch;
+        return this.#responses.request(body, (serialized, signal) => fetchImpl(`${this.#baseURL}${path}${suffix}`, {
             method, headers: { accept: 'application/json', ...this.#headers,
                 ...(serialized === undefined ? {} : { 'content-type': 'application/json' }) },
             body: serialized, signal, redirect: 'error',

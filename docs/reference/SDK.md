@@ -88,8 +88,8 @@ Ordered parts are `{ type: 'text', text }`, `{ type: 'image', dataUrl, detail? }
 `{ type: 'audio', dataUrl }`, or `{ type: 'video', dataUrl }`.
 Document-capable providers also accept `{ type: 'document', dataUrl }` or
 `{ type: 'document', url }` for their supported formats. `documentMimeTypes`
-lists inline formats and defaults to PDF for custom providers that omit it;
-OpenRouter profiles also support selected CSV, Office and image files. See
+lists inline formats and defaults to PDF for custom providers that omit it.
+OpenRouter reports `*/*` and checks the selected model’s document formats at dispatch. See
 [OpenRouter media](../guides/OPENROUTER_NATIVE.md#common-media-and-capability-profiles).
 Remote audio/video parts use `url` and
 `mimeType`; remote image input may include `mimeType`, which Gemini requires.
@@ -108,11 +108,11 @@ see [conversation and prompt caching](../guides/OPENAI_DECISIONS.md#conversation
 JSON `data` accepts an object or array of objects. JSON parts require `jsonInput`
 and do not accept cache breakpoints. User conversation content uses the native
 `input_json` spelling.
-Audio/video are supported by Gemini Decisions, Cloudflare Clef-omni, its native OpenRouter profile,
+Audio/video are supported by Gemini Decisions, Cloudflare Clef-omni, native OpenRouter,
 and explicitly capable custom providers. Cloudflare requires images → audio →
 videos → text. Its media use embedded data URLs, with format and client-budget
 checks described in the [Cloudflare guide](../guides/CLOUDFLARE_DECISIONS.md#omni-audio-and-video).
-OpenRouter preserves ordered parts; see its [media profiles](../guides/OPENROUTER_NATIVE.md#common-media-and-capability-profiles).
+OpenRouter preserves ordered parts and checks model support at dispatch. See its [media guide](../guides/OPENROUTER_NATIVE.md#common-media-and-capability-profiles).
 
 The bridge makes a read-only copy of the request, runs preparation hooks for its input
 form, calls the provider once, and validates the response. It then passes the read-only
@@ -124,7 +124,11 @@ that invocation when client retries are configured.
 Capability lookup runs synchronously and reports supported features and limits.
 `validate` fills in the default model, makes a read-only request copy, and checks that
 the provider and preparation extensions support it, without calling the service.
-Unsupported features fail with `UNSUPPORTED_CAPABILITY` before dispatch. OpenAI Decisions does not provide model listing.
+Features the adapter cannot encode fail with `UNSUPPORTED_CAPABILITY` before dispatch.
+Native OpenRouter reports `capabilityScope: 'adapter'` and the same encoding capabilities
+for all model IDs. [Automatic routing](../guides/ROUTING.md#openrouter-catalog)
+can separately check advertised input types. OpenRouter checks
+model support when it receives the request. OpenAI Decisions does not provide model listing.
 Capability lookup does not query an account's model catalog. OpenAI validated requests retain the selected value, while preflight checks
 the resolved outgoing request, including its model ID, against the byte limit.
 
@@ -563,7 +567,8 @@ Both export request, result, configuration and transport types. The extraction
 export includes `ExtractionProvider`, `CommonExtractionRequest`,
 `AnyExtractionResult`, `CloudflareExtractionModelSelector` and
 `ExtractionDocument`. Cloudflare supports Clairic and Clairic Flash over REST
-or a Workers AI binding. OpenRouter extraction uses REST.
+or a Workers AI binding. Literal Clairic request fields infer the types of computed
+numbers, enum choices, named object properties and rows. OpenRouter extraction uses REST.
 `validateExtractionRequest()` validates Cloudflare extraction requests. For
 preflight with provider settings, call the configured provider's `validate()`.
 
@@ -573,6 +578,7 @@ preflight with provider settings, call the configured provider's `validate()`.
 | `provider.extract(request, { signal }?)` | Evaluates a common extraction request and returns `{ extraction, meta }` |
 | `provider.validateResult(result, request)` | Validates a saved envelope offline against the provider, the model selector in the original request and the requested fields |
 | `OpenRouterExtractionProvider.createExtraction(request, { signal }?)` | Native OpenRouter request with image/PDF assets and request metadata; returns `{ extraction, meta }` |
+| `OpenRouterExtractionProvider.listModels({ signal }?)` | Fetches OpenRouter's extraction model cards and catalog metadata |
 
 Validated common requests can be reused with extraction, `extractBatch` and
 extraction routers. Field limits and response requirements remain provider-specific;

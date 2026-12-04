@@ -54,7 +54,7 @@ Use these model selectors with the built-in decision providers:
 
 | Decision provider | Model selectors | Provider default |
 | --- | --- | --- |
-| OpenRouter native (`openrouter-decisions`) | Explicit native model ID; [verified profiles](docs/guides/OPENROUTER_NATIVE.md) | No default |
+| OpenRouter native (`openrouter-decisions`) | Explicit native model ID; [OpenRouter request format](docs/guides/OPENROUTER_NATIVE.md) | No default |
 | Gemini Decisions (`gemini-decisions`) | `gemini-decision-1` | `gemini-decision-1` |
 | Jev through TypeSafe (`jev`) | `jev-latest`, `jev-preview`, available pinned IDs such as `jev-1.14.0` | `jev-latest` |
 | OpenAI Decisions (`openai-decisions`) | `default`, `luna`, `gpt-6-luna` | `default` |
@@ -114,7 +114,7 @@ All native providers support shared state and the common `choice`, `noul`, and
 | OpenAI Decisions | Ordered text/image/JSON input, question content, conversation/tool history, remote images, prompt caching, typed choices, labelled scores, safety identifiers, native access | [OpenAI Decisions](docs/guides/OPENAI_DECISIONS.md) |
 | Cloudflare Clef / Clef-flash | Embedded images before text, typed choices, labelled scores, native access, Workers AI binding, optional Gateway | [Cloudflare decisions](docs/guides/CLOUDFLARE_DECISIONS.md) |
 | Cloudflare Clef-omni | The same decision and transport features, plus embedded audio/video | [Omni media and limits](docs/guides/CLOUDFLARE_DECISIONS.md#omni-audio-and-video) |
-| OpenRouter native | Decisions with explicit model IDs, model-specific media, native access, discovery, and upstream routing preferences | [OpenRouter native](docs/guides/OPENROUTER_NATIVE.md) |
+| OpenRouter native | Decisions with explicit model IDs, ordered media, native access, discovery, and upstream routing preferences | [OpenRouter native](docs/guides/OPENROUTER_NATIVE.md) |
 | Custom decision service | Explicit decision provider contract | [Custom decision providers](docs/guides/CUSTOM_DECISION.md) |
 | Custom generative presets / modules | General-purpose output mapped into decisions; explicit opt-in | [Custom generative providers](docs/guides/CUSTOM_GENERATIVE.md) |
 

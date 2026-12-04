@@ -11,6 +11,12 @@ export interface RouteDescription {
     readonly description: string;
 }
 export interface RouteInspection extends RouteDescription {
+    /** OpenRouter determines acceptance of the full request at dispatch. */
+    readonly modelSupport?: 'unverified';
+    readonly catalog?: {
+        readonly freshness: 'fresh' | 'stale' | 'missing';
+        readonly inputs: 'match' | 'mismatch' | 'unknown';
+    };
     readonly status: 'eligible' | 'provisional' | 'preparation-required' | 'disabled' | 'wrong-operation' | 'unavailable' | 'constrained' | 'cooldown' | 'unsupported';
     readonly code?: string;
     readonly retryAt?: number;
@@ -45,17 +51,17 @@ export type ClarificationAnswer = { readonly action: 'select'; readonly route: s
     | { readonly action: 'use-selector' | 'cancel'; readonly route?: never };
 export type AmbiguityHandler = (question: Ambiguity, context: { readonly signal: AbortSignal }) => ClarificationAnswer | Promise<ClarificationAnswer>;
 export interface RoutingCallOptions {
-    route?: string;
+    route?: string | undefined;
     /** Only narrows the configured automatic candidate set. */
-    candidates?: readonly string[];
-    labels?: readonly string[];
+    candidates?: readonly string[] | undefined;
+    labels?: readonly string[] | undefined;
     /** Replaces task content in selector context; schema and media metadata remain. */
-    routingDescription?: string;
-    onAmbiguity?: AmbiguityHandler;
-    clarify?: boolean;
-    signal?: AbortSignal;
+    routingDescription?: string | undefined;
+    onAmbiguity?: AmbiguityHandler | undefined;
+    clarify?: boolean | undefined;
+    signal?: AbortSignal | undefined;
     /** Optional total wall time, including queueing and human interaction. */
-    timeoutMs?: number;
+    timeoutMs?: number | undefined;
 }
 export interface RoutingRule {
     effect: 'require' | 'prefer';
@@ -69,6 +75,8 @@ export interface RoutingRule {
     routes: readonly string[];
 }
 export interface AutoRoute {
+    /** Native OpenRouter discovery during automatic selection. Defaults to eight hours per router. */
+    openRouterCatalog?: false | { ttlMs?: number };
     policy: 'deterministic' | 'decision-assisted';
     candidates: readonly string[];
     rules?: readonly RoutingRule[];
@@ -110,7 +118,7 @@ export interface RoutingMetadata {
     readonly selectedRoute?: string;
     readonly method?: RoutingMethod;
     readonly policyRevision?: string;
-    readonly candidates?: readonly { readonly id: string; readonly status: RouteInspection['status']; readonly code?: string }[];
+    readonly candidates?: readonly Pick<RouteInspection, 'id' | 'status' | 'code' | 'modelSupport' | 'catalog'>[];
     readonly selector?: { readonly route: string; readonly provider?: string; readonly model?: string;
         readonly usage: Usage | null; readonly failureCode?: string };
     readonly attempts: readonly { readonly route: string; readonly status?: 'succeeded' | 'failed'; readonly code?: string;
@@ -155,7 +163,10 @@ export function createDecisionRouter(options: DecisionRouterOptions & { prepare?
 export function createDecisionRouter(options: DecisionRouterOptions): PreparedDecisionRouter;
 export function createExtractionRouter(options: ExtractionRouterOptions & { prepare?: undefined }): ExtractionRouter;
 export function createExtractionRouter(options: ExtractionRouterOptions): PreparedExtractionRouter;
-export interface RoutedBatchOptions extends RoutingCallOptions { concurrency?: number; stopOnError?: boolean; }
+export interface RoutedBatchOptions extends RoutingCallOptions {
+    concurrency?: number | undefined;
+    stopOnError?: boolean | undefined;
+}
 export type RoutedBatchRecord<Result> = { readonly index: number; readonly ok: true; readonly result: Result }
     | { readonly index: number; readonly ok: false; readonly error: ErrorDetails };
 export function evaluateRoutedBatch<const Q extends Questions>(router: DecisionRouter, requests: readonly EvaluationRequest<Q>[], options?: RoutedBatchOptions): Promise<RoutedBatchRecord<RoutedDecisionResult<Q>>[]>;

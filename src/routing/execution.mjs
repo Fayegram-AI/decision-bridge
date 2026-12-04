@@ -3,7 +3,8 @@ import { DecisionError } from '../errors.mjs';
 import { createBridge } from '../bridge.mjs';
 import { deadline, withSignal } from '../async.mjs';
 import { freezeJson } from '../validation.mjs';
-import { refreshEligibility } from './preflight.mjs';
+import { executionEligibility } from './preflight.mjs';
+import { preferredCandidates } from './openrouter-catalog.mjs';
 import { cooldownKey } from './cooldown.mjs';
 import { usageSnapshot } from './diagnostics.mjs';
 
@@ -16,12 +17,13 @@ export async function executeSelected(ticket, state, selection) {
     let id = selection.id;
     let method = selection.method;
     const maxAttempts = automatic && policy.failover ? policy.failover.maxAttempts ?? 2 : 1;
-    function fresh(signal) { return refreshEligibility(state, ticket.request, ticket.call, signal,
-        { direct: automatic ? undefined : ticket.requestedRoute }); }
+    function fresh(signal) { return executionEligibility(ticket, state, signal); }
     async function nextRoute(report) {
         if (!automatic || !policy.failover || attempts.length >= maxAttempts) return undefined;
         const current = report ?? await ticket.budget.run('work', fresh);
-        return policy.failover.routes.find(next => current.verified.includes(next) && !attempts.some(attempt => attempt.route === next));
+        const remaining = policy.failover.routes.filter(next =>
+            current.verified.includes(next) && !attempts.some(attempt => attempt.route === next));
+        return preferredCandidates(current, remaining)[0];
     }
     while (true) {
         ticket.budget.check();

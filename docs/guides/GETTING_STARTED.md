@@ -23,14 +23,14 @@ npm install @fayegram-ai/decision-bridge
 To pin a version, append its number. For example:
 
 ```bash
-npm install @fayegram-ai/decision-bridge@0.1.9
+npm install @fayegram-ai/decision-bridge@0.1.10
 ```
 
 To download and install that version as a package archive:
 
 ```bash
-npm pack @fayegram-ai/decision-bridge@0.1.9
-npm install ./fayegram-ai-decision-bridge-0.1.9.tgz
+npm pack @fayegram-ai/decision-bridge@0.1.10
+npm install ./fayegram-ai-decision-bridge-0.1.10.tgz
 ```
 
 The installed package contains the SDK, declarations, command runner, examples,

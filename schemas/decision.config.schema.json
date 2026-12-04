@@ -270,7 +270,11 @@
                             "duration",
                             "list",
                             "estimate",
-                            "forecast"
+                            "forecast",
+                            "compute",
+                            "boolean",
+                            "enum",
+                            "object"
                         ]
                     }
                 },
@@ -446,6 +450,18 @@
                     },
                     "required": [
                         "routes"
+                    ]
+                },
+                "openRouterCatalog": {
+                    "oneOf": [
+                        { "const": false },
+                        {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "ttlMs": { "$ref": "#/$defs/timeout", "default": 28800000 }
+                            }
+                        }
                     ]
                 },
                 "cooldown": {

@@ -50,6 +50,7 @@ export interface OpenRouterTransportMetadata {
 export class OpenRouterDecisionsProvider implements DecisionProvider {
     readonly name: 'openrouter-decisions'; readonly kind: 'decision'; readonly probabilitySource: 'native'; readonly defaultModel?: string;
     constructor(options?: OpenRouterDecisionsOptions);
+    /** Request forms the adapter can encode. OpenRouter checks the selected model at dispatch. */
     getCapabilities(model?: string): Capabilities;
     getResultValidationOptions(): ResultValidationOptions;
     validateRequest(request: ResolvedRequest): void;

@@ -216,7 +216,11 @@ unknown module's capabilities or protocol. `schema` is an offline generative-out
 tool; it does not add generative support to a native provider. Decision validation
 reports `operation: 'decision'` and `questionCount`; extraction reports
 `operation: 'extraction'` and `fieldCount`. Neither checks account access or guarantees
-that the service will accept the request. Live validation reports its `kind` and
+that the service will accept the request. Native OpenRouter validation includes
+`modelSupport: 'unverified'` for both Decisions and Extractions. With a routing
+registry, `inspect` and `validate` stay offline and can return `outcome: 'unresolved'`
+pending [automatic catalog discovery](../guides/ROUTING.md#openrouter-catalog).
+Live validation reports its `kind` and
 `validationScope: 'structure'`.
 
 A batch emits one compact record per nonblank input line:
@@ -270,9 +274,8 @@ Config:
 first-party Anthropic's 128,000,000-byte request ceilings. Cloudflare reads single JSON inputs
 and individual JSONL records within 64 MiB, then applies model-specific serialized
 request validation: Clef/Clef-flash default 13 MiB, configurable through 64 MiB; Omni default 36 MiB,
-configurable through 64 MiB. Clairic and Clairic Flash default to 8 MiB and accept
-configured budgets through 64 MiB. Requests containing PDFs also have a 16 MiB
-body ceiling and [attachment limits](../guides/EXTRACTION.md#pdf-documents).
+configurable through 64 MiB. Clairic and Clairic Flash default to 8 MiB with a
+16 MiB serialized request ceiling and shared [image and PDF limits](../guides/EXTRACTION.md#images-binding-and-gateway).
 Explicit smaller ceilings remain in force. Request
 model overrides and mixed-model JSONL batches use each effective model's budget.
 The JSONL total is the larger of 64 MiB and the per-record input budget plus

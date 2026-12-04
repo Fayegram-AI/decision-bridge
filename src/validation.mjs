@@ -4,10 +4,10 @@ import { validateCacheOptions, validateCacheBreakpoint, validateDecisionInput } 
 import { validateProbabilitySum, validateResultOptions } from './probabilities.mjs';
 import { jsonNodeLimit } from './json-limits.mjs';
 import { optionsObject } from './options.mjs';
+import { isRecord } from './runtime-types.mjs';
 
 const own = (value, key) => Object.hasOwn(value, key);
-export const isRecord = value => value !== null && typeof value === 'object' &&
-  !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+export { isRecord };
 
 /** Receivers require understood fields while accepting additive JSON extensions. */
 export function requireResponseFields(value, required, label) {
@@ -22,8 +22,8 @@ const isEntry = value => value === null || typeof value === 'string' ||
   Array.isArray(value) || isRecord(value);
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 
-function equalJson(left, right) {
-  if (Object.is(left, right)) return true;
+export function equalJson(left, right) {
+  if (left === right) return true; // JSON serialization represents both signed zeros as 0.
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object' ||
     Object.getPrototypeOf(left) !== Object.getPrototypeOf(right) || Array.isArray(left) !== Array.isArray(right)) return false;
   if (Array.isArray(left)) return left.length === right.length && left.every((item, i) => equalJson(item, right[i]));

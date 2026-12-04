@@ -5,7 +5,6 @@ import { createProvider, createBridge, validateResult, noul } from '../src/index
 import { createDecisionRouter, evaluateRoutedBatch } from '../src/routing/index.mjs';
 import { taskContext } from '../src/routing/context.mjs';
 import { providerCapabilities } from '../src/capabilities.mjs';
-import { OPENROUTER_DOCUMENT_TYPES } from '../src/providers/openrouter-profile.mjs';
 import { image, asset } from './jev-fixtures.mjs';
 import { runCli } from '../src/cli/main.mjs';
 import { streams } from './support.mjs';
@@ -17,40 +16,32 @@ const make = (model, fetchImpl = async () => Response.json(reply), extra = {}) =
     type: 'openrouter-decisions', model, apiKey: 'fixture', fetchImpl, ...extra,
 });
 const input = [{ type: 'image', dataUrl: image }];
-const imageModels = ['heygen/heygen-decision-1-turbo', 'heygen/heygen-decision-1',
-    'perplexity/pplx-decider-flash-v1.3:free', 'perplexity/pplx-decider-v1.3:free',
-    'perplexity/pplx-decider-flash-v1.2', 'perplexity/pplx-decider-v1.2',
-    '~perplexity/pplx-decider-flash-latest', '~perplexity/pplx-decider-latest',
-    'google/gemini-decision-1', 'morph/reflex', 'baseten/joey-1', 'baseten/mammoth-1', 'baseten/elephant-1',
-    'liquid/d1.1', 'liquid/d1-ultra', 'liquid/d1', '~liquid/d1-ultra-latest', '~liquid/d1-latest', 'scaledown/classify-1'];
-
-test('all qualified image profiles share capabilities and common/native codecs', async () => {
-    for (const model of imageModels) {
-        const provider = make(model, async (_url, init) => {
-            assert.deepEqual(JSON.parse(init.body).state, [{ type: 'image_url', image_url: { url: image } }]);
+test('model IDs share the same encoder and do not require discovery', async () => {
+    for (const model of ['heygen/heygen-decision-1', 'vendor/new-model']) {
+        const parts = [...input, { type: 'audio', url: 'https://media.example/a.wav', mimeType: 'audio/wav' },
+            { type: 'video', url: 'https://media.example/v.mp4', mimeType: 'video/mp4' }];
+        const provider = make(model, async (url, init) => {
+            assert.equal(new URL(url).pathname, '/api/alpha/decisions');
+            const body = JSON.parse(init.body);
+            assert.equal(body.model, model);
+            assert.deepEqual(body.state, [{ type: 'image_url', image_url: { url: image } },
+                { type: 'input_audio', input_audio: { data: parts[1].url, format: 'wav' } },
+                { type: 'video_url', video_url: { url: parts[2].url } }]);
             return Response.json(reply);
         });
-        assert.equal(providerCapabilities(provider, model).images, true, model);
-        assert.equal((await provider.evaluate({ input, questions })).answers.q.noul, 0.876543);
-    }
-    for (const model of ['nace-ai/drex-max', 'nace-ai/drex-max-finance', 'respan/span-02', 'vendor/unknown']) {
-        const provider = make(model, async () => { throw Error('Unexpected HTTP'); });
-        assert.equal(provider.getCapabilities().images, false, model);
-        await assert.rejects(provider.evaluate({ input, questions }), { code: 'UNSUPPORTED_CAPABILITY' });
-        await assert.rejects(provider.createDecision({ state: [{ type: 'image_url', image_url: { url: image } }], questions }),
-            { code: 'UNSUPPORTED_CAPABILITY' });
-        await assert.rejects(provider.createDecision({ state: ['ref'], assets: { ref: asset }, questions }), { code: 'UNSUPPORTED_CAPABILITY' });
+        assert.equal(providerCapabilities(provider, model).remoteAudio, true);
+        assert.equal((await createBridge({ provider }).evaluate({ input: parts, questions })).answers.q.noul, 0.876543);
     }
 });
 
-test('Google OpenRouter supports inline/HTTPS media and documents without rewriting references', async () => {
+test('inline media and documents retain order and signed HTTPS references', async () => {
     const remote = 'https://media.example/invoice.PDF?signature=secret%2Bvalue';
     const parts = [{ type: 'image', dataUrl: 'data:image/heic;base64,YQ==', detail: 'high' },
         { type: 'image', url: 'https://media.example/p.png?signed=secret' },
         { type: 'audio', dataUrl: 'data:audio/x-wav;base64,YQ==' },
         { type: 'video', dataUrl: 'data:video/mp4;base64,YQ==' },
         { type: 'video', url: 'https://media.example/p.mp4?signed=secret', mimeType: 'video/mp4' },
-        ...Object.values(OPENROUTER_DOCUMENT_TYPES).map(mime => ({ type: 'document', dataUrl: `data:${mime};base64,YQ==` })),
+        ...['text/csv', 'application/pdf', 'application/vnd.oasis.opendocument.text', 'text/plain'].map(mime => ({ type: 'document', dataUrl: `data:${mime};base64,YQ==` })),
         { type: 'document', url: remote }];
     const original = structuredClone(parts);
     const provider = make('google/gemini-decision-1', async (_url, init) => {
@@ -73,36 +64,26 @@ test('Google OpenRouter supports inline/HTTPS media and documents without rewrit
     assert.deepEqual(parts, original);
 });
 
-test('media profile boundaries reject unsupported controls, MIME types and positions before HTTP', async () => {
+test('invalid wire parts and unencodable controls fail before dispatch', async () => {
     let calls = 0;
-    const fail = async () => { calls++; throw Error('Unexpected HTTP'); };
-    const google = make('google/gemini-decision-1', fail);
+    const provider = make('vendor/new-model', async () => { calls++; return Response.json(reply); });
     for (const part of [{ type: 'image', dataUrl: image, resolution: 'high' },
         { type: 'video', dataUrl: 'data:video/mp4;base64,YQ==', resolution: 'low' },
-        { type: 'document', url: 'https://media.example/download?filename=a.pdf' },
-        { type: 'document', dataUrl: 'data:text/plain;base64,YQ==' },
-        { type: 'audio', url: 'https://media.example/a.wav', mimeType: 'audio/wav' },
+        { type: 'audio', url: 'https://media.example/a', mimeType: 'audio/unknown' },
         { type: 'image', url: 'http://media.example/a.png' },
         { type: 'image', url: 'https://user:password@media.example/a.png' }]) {
-        await assert.rejects(google.evaluate({ input: [part], questions }));
+        await assert.rejects(provider.evaluate({ input: [part], questions }));
     }
-    for (const state of [{ nested: { type: 'file', file: { file_data: 'data:application/pdf;base64,YQ==' } } },
-        [{ type: 'image_url', image_url: { url: image, resolution: 'high' } }],
-        [{ type: 'video_url', video_url: { url: 'data:video/mp4;base64,YQ==', resolution: 'high' } }]]) {
-        await assert.rejects(google.createDecision({ state, questions }));
+    for (const part of [{ type: 'input_audio', input_audio: { data: 'broken', format: 'wav' } },
+        { type: 'file', file: { file_data: 'http://media.example/a' } },
+        { type: 'image_url', image_url: { url: image, resolution: 'high' } },
+        { type: 'video_url', video_url: { url: 'data:video/mp4;base64,YQ==', resolution: 'high' } }]) {
+        await assert.rejects(provider.createDecision({ state: [part], questions }), { code: 'VALIDATION_ERROR' });
     }
-    for (const model of ['heygen/heygen-decision-1', 'scaledown/classify-1', 'cloudflare/clef-omni']) {
-        const provider = make(model, fail);
-        await assert.rejects(provider.evaluate({ input: [{ type: 'image', url: 'https://media.example/a.png' }], questions }));
-    }
-    const scaledown = make('scaledown/classify-1', fail);
-    for (const part of [{ type: 'image', dataUrl: 'data:image/webp;base64,YQ==' },
-        { type: 'document', dataUrl: 'data:text/csv;base64,YQ==' },
-        { type: 'document', url: 'https://media.example/a.pdf' }]) await assert.rejects(scaledown.evaluate({ input: [part], questions }));
     assert.equal(calls, 0);
 });
 
-test('ScaleDown accepts inline PDF/image files and Google accepts whole-state files', async () => {
+test('the encoder preserves inline documents and whole-state files', async () => {
     for (const mime of ['application/pdf', 'image/png', 'image/jpeg', 'image/tiff']) {
         const file = 'data:' + mime + ';base64,YQ==';
         const provider = make('scaledown/classify-1', async (_url, init) => {
@@ -114,12 +95,20 @@ test('ScaleDown accepts inline PDF/image files and Google accepts whole-state fi
     await make('google/gemini-decision-1').createDecision({ state: { type: 'file', file: { file_data: 'https://media.example/a.docx?signed=secret', filename: 'ignored' } }, questions });
 });
 
-test('Jev nesting and PNG/JPEG asset constraints remain separate', async () => {
-    const nested = { image: { type: 'image_url', image_url: { url: image } } };
-    await make('typesafe/jev-1.14').createDecision({ state: nested, questions });
-    await make('typesafe/jev-1.14').createDecision({ state: { photo: 'ref' }, assets: { ref: asset }, questions });
-    await assert.rejects(make('google/gemini-decision-1').createDecision({ state: nested, questions }));
-    await assert.rejects(make('typesafe/jev-1.14').createDecision({ state: [{ type: 'image_url', image_url: { url: 'data:image/webp;base64,YQ==' } }], questions }));
+test('native image placement, references and HTTPS URLs reach the selected upstream', async () => {
+    const reference = 'photo'.repeat(300);
+    const state = { nested: { type: 'image_url', image_url: { url: 'https://media.example/download?sig=token' } },
+        caption: `Inspect ${reference} here` };
+    const assets = { [reference]: asset };
+    for (const model of ['typesafe/jev-1.14', 'vendor/new-model']) {
+        const provider = make(model, async (_url, init) => {
+            const body = JSON.parse(init.body);
+            assert.deepEqual(body.state, state);
+            assert.deepEqual(body.assets, assets);
+            return Response.json(reply);
+        });
+        await provider.createDecision({ state, assets, questions });
+    }
 });
 
 test('document MIME capabilities default custom providers to PDF and validate declarations', async () => {
@@ -141,12 +130,21 @@ test('routing document eligibility, batches and context preserve MIME while reda
     const router = createDecisionRouter({ defaultRoute: 'auto', routes: {
         auto: { policy: 'deterministic', candidates: ['direct', 'proxy'] },
         direct: { config: { type: 'gemini-decisions', apiKey: 'fixture', fetchImpl: async () => { throw Error('Invalid target'); } } },
-        proxy: { provider: make('google/gemini-decision-1', async () => { calls++; return Response.json(reply); }) },
+        proxy: { provider: make('google/gemini-decision-1', async (_url, init) => {
+            calls++;
+            return init.method === 'GET'
+                ? Response.json({ data: [{ id: 'google/gemini-decision-1', architecture: { input_modalities: ['file'] } }] })
+                : Response.json(reply);
+        }) },
     } });
-    assert.equal(router.inspect(request).selectedRoute, 'proxy');
+    const inspection = router.inspect(request);
+    assert.equal(inspection.outcome, 'unresolved');
+    assert.equal(inspection.routes.find(route => route.id === 'proxy').modelSupport, 'unverified');
     assert.equal(calls, 0);
     assert((await evaluateRoutedBatch(router, [request, request])).every(row => row.ok));
-    assert.equal(calls, 2);
+    assert.equal(calls, 3);
+    assert.equal(router.inspect(request).selectedRoute, 'proxy');
+    assert.equal(router.inspect(request).routes[1].catalog.inputs, 'match');
     const context = JSON.stringify(taskContext(request, 'decision'));
     assert(context.includes('text/csv'));
     assert(!context.includes('secret') && !context.includes('media.example') && !context.includes('YQ=='));
@@ -175,7 +173,7 @@ test('Decisions discovery retains catalogue and model metadata through the SDK a
     assert.deepEqual(JSON.parse(io.output()), expected);
 });
 
-test('OpenRouter profile lookup follows native model normalization without coercing invalid selectors', async () => {
+test('OpenRouter trims model IDs at dispatch and rejects invalid selectors without coercion', async () => {
     const padded = ' google/gemini-decision-1 ';
     let calls = 0, coerced = 0;
     const provider = make('google/gemini-decision-1', async (_url, init) => {
@@ -198,7 +196,7 @@ test('OpenRouter profile lookup follows native model normalization without coerc
     assert.equal(calls, 1);
 });
 
-test('OpenRouter CLI validates media profiles and asset-only extraction without credentials', async () => {
+test('OpenRouter CLI validates wire shapes offline and leaves model support unverified', async () => {
     const invoke = async (args, request) => {
         const io = streams(); io.stdin.end(JSON.stringify(request));
         const code = await runCli(args, { ...io, env: {} });
@@ -206,11 +204,14 @@ test('OpenRouter CLI validates media profiles and asset-only extraction without 
     };
     const args = ['validate', '-', '--provider', 'openrouter-decisions', '--model', 'google/gemini-decision-1'];
     const request = { input: [{ type: 'document', dataUrl: 'data:text/csv;base64,YQ==' }], questions };
-    assert.equal((await invoke(args, request)).code, 0);
-    assert.equal((await invoke([...args.slice(0, -1), 'cloudflare/clef'], request)).code, 2);
+    const validated = await invoke(args, request);
+    assert.equal(validated.code, 0);
+    assert.equal(JSON.parse(validated.output).modelSupport, 'unverified');
+    assert.equal((await invoke([...args.slice(0, -1), 'cloudflare/clef'], request)).code, 0);
     const extraction = await invoke(['extraction', 'validate', '-', '--native', '--provider', 'openrouter-extraction', '--model', 'cloudflare/clairic'],
         { fields: { q: { type: 'text', unit: 'label' } }, assets: { photo: asset } });
     assert.equal(extraction.code, 0, extraction.error);
+    assert.equal(JSON.parse(extraction.output).modelSupport, 'unverified');
 });
 
 test('Noul confidence metadata preserves reserved question names without changing probabilities', async () => {

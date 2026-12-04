@@ -9,7 +9,7 @@ import { createExtractionProvider, CloudflareExtractionProvider, OpenRouterExtra
 import { extractionProviderContract } from '../extraction/result.mjs';
 import { prepareCommonOpenRouterExtraction } from '../extraction/openrouter.mjs';
 import { prepareCommonOpenRouterDecision } from '../providers/openrouter-decisions.mjs';
-import { openRouterSettings, openRouterModel } from '../providers/openrouter-shared.mjs';
+import { openRouterSettings, openRouterModel, hasOpenRouterCatalog } from '../providers/openrouter-shared.mjs';
 import { prepareCommonGeminiDecision } from '../providers/gemini-codec.mjs';
 import { GEMINI_MODEL, GEMINI_REQUEST_CEILING, geminiModel } from '../providers/gemini-profile.mjs';
 import { validateExtractionRequest, extractionModel } from '../extraction/validation.mjs';
@@ -124,6 +124,11 @@ export function target(id, input, recovery) {
     const descriptor = { id, operation, kind, enabled: input.enabled !== false, required: input.required === true,
         description: input.description ?? '', model: selectedModel, cooldownGroup: input.cooldownGroup,
         isReady: () => input.ready !== false && (config ? readyNative(config) : true),
+        get defersModelSupport() { return providerType()?.startsWith('openrouter-') === true; },
+        get catalogSource() {
+            if (provider) return hasOpenRouterCatalog(provider) ? provider : undefined;
+            if (config?.type.startsWith('openrouter-') && config.api !== 'systemone') return config;
+        },
         isInitialized: () => !!provider, canonical: value => canonical(providerType(), value),
         preflight(request) {
             // A factory's model aliases and capabilities are unknown until it initializes.

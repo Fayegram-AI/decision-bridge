@@ -51,7 +51,7 @@ REST.
 | `noAuth` | Boolean; true only for loopback OpenAI-compatible endpoints |
 | `timeoutMs` | Positive integer up to 2,147,483,647 milliseconds |
 | `maxRetries` | Integer 0–10; native OpenAI/Cloudflare/OpenRouter/Gemini default 0; Jev and generative presets default 2 |
-| `maxRequestBytes`, `maxResponseBytes` | Positive integer; default 8 MiB, including Gemini and Clairic. Response budgets can select through 64 MiB. Request budgets normally select through 64 MiB; Gemini accepts through 160 MiB (167,772,160 bytes), and first-party Anthropic Messages through 128,000,000 bytes. Jev requests default 32 MiB; Clef/Clef-flash 13 MiB; Omni 36 MiB |
+| `maxRequestBytes`, `maxResponseBytes` | Positive integer; default 8 MiB, including Gemini and Clairic. Response budgets can select through 64 MiB. Clairic enforces a 16 MiB serialized request ceiling. Request budgets normally select through 64 MiB; Gemini accepts through 160 MiB (167,772,160 bytes), and first-party Anthropic Messages through 128,000,000 bytes. Jev requests default 32 MiB; Clef/Clef-flash 13 MiB; Omni 36 MiB |
 | `accountId` | Cloudflare REST account ID; otherwise `CLOUDFLARE_ACCOUNT_ID` |
 | `rejectIfBusy` | Cloudflare boolean; default false, incompatible with retries. Effective true fails Clef REST preflight with `UNSUPPORTED_CAPABILITY`; Clairic forwards the setting for server acceptance/rejection. See the [Clef limitation](../guides/CLOUDFLARE_DECISIONS.md#capacity-rejection-and-ai-gateway) and [extraction options](../guides/EXTRACTION.md#images-binding-and-gateway) |
 | `gateway` | Cloudflare Gateway object; see the [Cloudflare guide](../guides/CLOUDFLARE_DECISIONS.md) |
@@ -157,6 +157,11 @@ for a complete configuration and commands.
 | `workTimeoutMs` | Cumulative preparation, selection, execution and recovery budget; default 60,000 ms |
 | `clarificationTimeoutMs` | Active clarification budget, excluding queue time; default 300,000 ms |
 | `observerTimeoutMs` | SDK observation budget; default 1,000 ms; JSON cannot define an observer callback |
+
+Set `routes.auto.openRouterCatalog` to `{ "ttlMs": 7200000 }` for a two-hour
+refresh interval or `false` to disable automatic OpenRouter discovery.
+The default is eight hours (28,800,000 ms). `ttlMs` accepts an integer from
+1 to 2,147,483,647. See [automatic catalog checks](../guides/ROUTING.md#openrouter-catalog).
 
 Concrete route settings include `enabled`, `required`, `operation`, `description`,
 `allowGenerative`, `singleDispatch`, and `cooldownGroup`. Disabled targets need no

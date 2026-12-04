@@ -10,7 +10,7 @@ import { streams, temporaryWorkspace } from './support.mjs';
 import { decisionResponse } from './decisions-fixtures.mjs';
 import { pdf } from './cloudflare-fixtures.mjs';
 
-const request = { state: '4 USD', fields: { amount: { type: 'number' } }, options: { include_quantiles: true } };
+const request = { state: '4 USD', fields: { amount: { type: 'compute' } }, options: { include_quantiles: true } };
 async function invoke(args, input, context = {}) {
     const io = streams(); io.stdin.end(typeof input === 'string' ? input : input === undefined ? '' : JSON.stringify(input));
     const code = await runCli(args, { ...io, env: {}, ...context });
@@ -47,6 +47,27 @@ test('extraction namespace defaults to Clairic and validates/initializes without
     assert.equal(JSON.parse(flash.stdout).model, '@cf/cloudflare/clairic-flash');
 });
 
+test('CLI inspection and the installed config schema admit Clairic field rules', async t => {
+    const cwd = await temporaryWorkspace(t);
+    const registry = { schemaVersion: 2, defaultRoute: 'auto', routes: {
+        auto: { policy: 'deterministic', candidates: ['cf', 'or'], rules: [
+            { effect: 'prefer', when: { fieldTypes: ['object'] }, routes: ['cf'] },
+        ] },
+        cf: { operation: 'extraction', config: { provider: 'cloudflare-extraction', accountId: 'account' } },
+        or: { operation: 'extraction', config: { provider: 'openrouter-extraction', model: 'cloudflare/clairic' } },
+    } };
+    const env = { CLOUDFLARE_API_TOKEN: 'fixture', OPENROUTER_API_KEY: 'fixture' };
+    const { default: Ajv } = await import('ajv/dist/2020.js');
+    const schema = JSON.parse(await readFile(new URL('../schemas/decision.config.schema.json', import.meta.url), 'utf8'));
+    const validate = new Ajv({ strict: false }).compile(schema);
+    assert(validate(registry), JSON.stringify(validate.errors));
+    await writeFile(join(cwd, 'routes.json'), JSON.stringify(registry));
+    const result = await invoke(['extraction', 'inspect', '-', '--config', 'routes.json'],
+        { state: 'invoice', fields: { row: { type: 'object', properties: { amount: { type: 'number' } } } } }, { cwd, env });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).eligible, ['cf']);
+});
+
 test('extraction preflight rejects an invalid profile model even when the request selects Flash', async t => {
     const cwd = await temporaryWorkspace(t);
     await writeFile(join(cwd, 'profile.json'), JSON.stringify({ provider: 'cloudflare-extraction', model: 'clairic-27b' }));
@@ -70,7 +91,7 @@ test('extraction runs REST and streams mixed JSONL results through its own opera
         assert(req.url.endsWith('/ai/run/@cf/cloudflare/' + input.model));
         if (input.state === 'fail') { res.writeHead(429); res.end(JSON.stringify({ errors: [{ code: 3036 }] })); return; }
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ success: true, result: { model: input.model, answers: { amount: { type: 'number', value: 4 } },
+        res.end(JSON.stringify({ success: true, result: { model: input.model, answers: { amount: { type: 'compute', value: 4 } },
             truncated: false, usage: { input_tokens: 10, output_tokens: 0 } }, errors: [], messages: [] }));
     });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');

@@ -5,8 +5,9 @@ import { cloneJson, freezeJson } from '../validation.mjs';
 import { CloudflareTransport } from '../providers/cloudflare-transport.mjs';
 import { cloudflareGateway, validateCloudflareLimits } from '../providers/cloudflare-profile.mjs';
 import { unwrapCloudflareResponse } from '../providers/cloudflare-validation.mjs';
-import { validateExtractionRequest, validateExtractionResponse, extractionModel, CLOUDFLARE_EXTRACTION_MODELS } from './validation.mjs';
-import { DEFAULT_EXTRACTION_REQUEST_BYTES } from './cloudflare-media.mjs';
+import { validateExtractionRequest, cloudflareExtractionSnapshot, extractionModel, CLOUDFLARE_EXTRACTION_MODELS } from './validation.mjs';
+import { validateExtractionResponse } from './response.mjs';
+import { extractionRequestLimit } from './cloudflare-media.mjs';
 import { evaluateBatch } from '../batch.mjs';
 import { extractionResult } from './result.mjs';
 import { OpenRouterExtractionProvider } from './openrouter.mjs';
@@ -43,7 +44,7 @@ export class CloudflareExtractionProvider {
         const gateway = cloudflareGateway(supplied.gateway);
         this.#settings = { model: this.defaultModel, transport, gateway, ...validateCloudflareLimits({ ...supplied, gateway }) };
         this.#transport = new CloudflareTransport({ ...supplied, ...this.#settings }, {
-            models: CLOUDFLARE_EXTRACTION_MODELS, requestLimit: (_model, ceiling) => ceiling ?? DEFAULT_EXTRACTION_REQUEST_BYTES,
+            models: CLOUDFLARE_EXTRACTION_MODELS, requestLimit: (_model, ceiling) => extractionRequestLimit(ceiling),
         });
     }
 
@@ -51,7 +52,7 @@ export class CloudflareExtractionProvider {
 
     validateResult(result, input) {
         const snapshot = cloneJson(input, 'extraction request');
-        const request = this.validate(snapshot);
+        const request = cloudflareExtractionSnapshot(snapshot, this.#settings.model, { replay: true });
         return extractionResult(result, request, { provider: this.name,
             requestedModel: snapshot.model ?? this.#settings.model, validateResponse: validateExtractionResponse });
     }

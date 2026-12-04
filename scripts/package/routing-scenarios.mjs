@@ -26,6 +26,37 @@ const cli = command => JSON.parse(execFileSync(process.execPath, ['node_modules/
     command, 'routing-request.json', '--config', 'routing-config.json'], { encoding: 'utf8' }));
 assert.equal(cli('inspect').validationScope, 'structure');
 assert.equal(cli('evaluate').meta.routing.selectedRoute, 'primary');
+const auto = { policy: 'deterministic', candidates: ['first', 'second'], priority: ['first', 'second'],
+    openRouterCatalog: { ttlMs: 7200000 } };
+const catalog = { data: ['first', 'second'].map(id => ({ id: 'vendor/' + id,
+    architecture: { input_modalities: id === 'first' ? ['text'] : ['text', 'audio'] } })) };
+const audio = { input: [{ type: 'audio', dataUrl: 'data:audio/wav;base64,YQ==' }], questions: request.questions };
+const calls = [];
+const fetchImpl = async (url, init) => {
+    calls.push(init.method);
+    if (init.method === 'GET') return Response.json(catalog);
+    assert.equal(JSON.parse(init.body).model, 'vendor/second');
+    return Response.json({ model: 'served', answers: { yes: { type: 'noul', noul: 0.5 } },
+        usage: { input_tokens: 1, output_tokens: 0 } });
+};
+const config = id => ({ type: 'openrouter-decisions', model: 'vendor/' + id, apiKey: 'fixture', fetchImpl });
+const proxy = routing.createDecisionRouter({ defaultRoute: 'auto', routes: {
+    auto, first: { config: config('first') }, second: { config: config('second') },
+} });
+assert.equal((await proxy.evaluate(audio)).meta.routing.selectedRoute, 'second');
+assert.deepEqual(calls, ['GET', 'POST']);
+writeFileSync('routing-config.json', JSON.stringify({ schemaVersion: 2, defaultRoute: 'auto', routes: {
+    auto, ...Object.fromEntries(auto.candidates.map(id => [id, { config: {
+        provider: 'openrouter-decisions', model: 'vendor/' + id, apiKeyEnv: 'FIXTURE_KEY' } }])),
+} }));
+writeFileSync('routing-request.json', JSON.stringify(audio));
+writeFileSync('catalog-fetch.mjs', 'import assert from "node:assert/strict"; const calls = [], catalog = ' +
+    JSON.stringify(catalog) + '; globalThis.fetch = ' + fetchImpl.toString() + ';');
+const routedCli = JSON.parse(execFileSync(process.execPath, ['--import', './catalog-fetch.mjs',
+    'node_modules/' + ${JSON.stringify(name)} + '/bin/decision.mjs', 'evaluate', 'routing-request.json',
+    '--config', 'routing-config.json'], { encoding: 'utf8', env: { ...process.env, FIXTURE_KEY: 'fixture' } }));
+assert.equal(routedCli.meta.routing.selectedRoute, 'second');
+assert.equal(routedCli.meta.routing.candidates[0].catalog.inputs, 'mismatch');
 console.log('Installed routing SDK, batches and version-2 CLI registry passed.');
 `;
 }
@@ -33,7 +64,7 @@ console.log('Installed routing SDK, batches and version-2 CLI registry passed.')
 export function routingTypes(name) {
     return `import { createDecisionRouter, createExtractionRouter, evaluateRoutedBatch, type RoutingMetadata } from ${JSON.stringify(name + '/routing')};
 const routeConsumer = createDecisionRouter({ defaultRoute: 'auto', routes: {
-    auto: { policy: 'deterministic', candidates: ['primary'] },
+    auto: { policy: 'deterministic', candidates: ['primary'], openRouterCatalog: { ttlMs: 7200000 } },
     primary: { config: { type: 'jev', apiKey: 'compile-only' } },
 } });
 async function checkRoutingTypes() {

@@ -1,17 +1,13 @@
 // Native Decisions protocol, with a separate projection into the common probability contract.
 import { requireCondition as check, withResponseMeta } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord, validateRequest, validateResult } from '../validation.mjs';
-import { LEGACY_CAPABILITIES, assertCapabilities } from '../capabilities.mjs';
+import { builtInCapabilities, assertCapabilities } from '../capabilities.mjs';
 import { validateProbabilitySum } from '../probabilities.mjs';
 import { serializeRequestBody } from '../transport.mjs';
 import { fields } from './decisions-input.mjs';
 import { openRouterSettings, openRouterTransport, openRouterRequest, openRouterResponse, openRouterMeta, openRouterModels } from './openrouter-shared.mjs';
-import { validateOpenRouterAssets, validateOpenRouterMedia, openRouterInputPart } from './openrouter-assets.mjs';
-import { openRouterProfile } from './openrouter-profile.mjs';
-
-export function openRouterCapabilities(model) {
-    return freezeJson({ ...LEGACY_CAPABILITIES, ...openRouterProfile(model).capabilities });
-}
+import { validateOpenRouterAssets } from './openrouter-assets.mjs';
+import { validateOpenRouterMedia, openRouterInputPart } from './openrouter-media.mjs';
 
 const entry = value => typeof value === 'string' || Array.isArray(value) || isRecord(value);
 
@@ -39,13 +35,13 @@ export function prepareOpenRouterDecision(input, settings = {}) {
 
 export function prepareCommonOpenRouterDecision(input, settings = {}) {
     const request = validateRequest(input, settings.model ?? '');
-    assertCapabilities(request, openRouterCapabilities(request.model));
+    assertCapabilities(request, builtInCapabilities('openrouter-decisions'));
     const questions = Object.fromEntries(Object.entries(request.questions).map(([id, q]) => [id, {
         type: q.type, instructions: q.instructions,
         ...(q.options ? { criteria: Object.fromEntries(q.options.map((o, i) => ['option_' + i, o.description ?? String(o.value)])) }
             : q.levels ? { criteria: q.levels } : q.criteria === undefined ? {} : { criteria: q.criteria }),
     }]));
-    const state = request.input ? request.input.map(p => openRouterInputPart(p, request.model)) : request.state;
+    const state = request.input ? request.input.map(openRouterInputPart) : request.state;
     const native = prepareOpenRouterDecision({ model: request.model, state, questions }, settings);
     return { request, native };
 }
@@ -86,9 +82,9 @@ export class OpenRouterDecisionsProvider {
     constructor(options = {}) {
         this.#settings = openRouterSettings(options);
         this.defaultModel = this.#settings.model;
-        this.#transport = openRouterTransport(this.#settings);
+        this.#transport = openRouterTransport(this.#settings, this);
     }
-    getCapabilities(model = this.defaultModel) { return openRouterCapabilities(model); }
+    getCapabilities() { return builtInCapabilities('openrouter-decisions'); }
     // Native optional confidence is independent of native probability provenance.
     getResultValidationOptions() { return { probabilityDecimalPlaces: 4 }; }
     validateRequest(input) { prepareCommonOpenRouterDecision(input, this.#settings); }
@@ -134,6 +130,6 @@ export class OpenRouterDecisionsProvider {
         check(this.#settings.api !== 'systemone',
             "OpenRouter System One model listing is unavailable. Use api: 'decisions' to browse the Decisions catalogue.",
             'UNSUPPORTED_OPERATION');
-        return openRouterModels(this.#transport, options);
+        return openRouterModels(this.#transport, 'decisions', options);
     }
 }
