@@ -75,29 +75,28 @@ test('typed choices and labelled scores round trip without changing native distr
 
 test('native validation rejects malformed routing and media before dispatch', async () => {
     let calls = 0;
-    const provider = native({ fetchImpl: async () => { calls++; throw Error('Unexpected dispatch'); } });
+    const provider = native({ fetchImpl: async () => { calls++; return Response.json({ error: 'unsupported model input' }, { status: 400 }); } });
     for (const request of [
         { state: 'Text', questions, provider: [] },
         { state: 'Text', questions, provider: { allow_fallbacks: 'yes' } },
-        { state: [{ type: 'image_url', image_url: { url: 'https://example.com/photo.png' } }], questions },
-        { state: 'Text', questions, assets: { photo: asset } },
+        { state: [{ type: 'image_url', image_url: { url: 'http://example.com/photo.png' } }], questions },
+        { state: 'Text', questions, assets: { photo: { ...asset, data_base64: 'invalid' } } },
     ]) await assert.rejects(provider.createDecision(request));
     assert.equal(calls, 0);
-    assert.equal(native({ model: 'typesafe/jev-future' }).getCapabilities().boxes, false);
+    assert.equal(native({ model: 'typesafe/jev-future' }).getCapabilities().boxes, true);
 });
 
-test('audio/video objects remain ordinary JSON outside the native Omni profile', async () => {
+test('nested domain objects remain ordinary JSON across model IDs', async () => {
     const state = { data: { type: 'input_audio', input_audio: { domainValue: 'ordinary JSON' } } };
     const provider = native({ fetchImpl: async (_url, init) => {
         assert.deepEqual(JSON.parse(init.body).state, state);
         return Response.json(decision);
     } });
     await provider.createDecision({ state, questions });
-    const omni = native({ model: 'cloudflare/clef-omni', fetchImpl: async () => { throw Error('Unexpected dispatch'); } });
-    await assert.rejects(omni.createDecision({ state, questions }));
+    await provider.createDecision({ model: 'cloudflare/clef-omni', state, questions });
 });
 
-test('known common media mappings preserve order; native assets enforce model positions', async () => {
+test('ordered media retains its sequence and upstream model errors keep their status', async () => {
     const provider = native({ model: 'cloudflare/clef-omni', fetchImpl: async (_url, init) => {
         assert.deepEqual(JSON.parse(init.body).state, ['Before', { type: 'image_url', image_url: { url: image } }, 'After']);
         return Response.json({ model: 'cloudflare/clef-omni', answers: { q: { type: 'noul', noul: 0.9 } }, usage: decision.usage });
@@ -105,10 +104,10 @@ test('known common media mappings preserve order; native assets enforce model po
     await provider.evaluate({ input: [{ type: 'text', text: 'Before' }, { type: 'image', dataUrl: image },
         { type: 'text', text: 'After' }], questions: { q: noul('Visible?') } });
     let calls = 0;
-    const guarded = native({ model: 'cloudflare/clef', fetchImpl: async () => { calls++; throw Error('Unexpected dispatch'); } });
-    await assert.rejects(guarded.createDecision({ state: { nested: 'photo' }, assets: { photo: asset }, questions }));
-    await assert.rejects(guarded.evaluate({ state: 'Text', questions: { q: box('Target') } }), { code: 'UNSUPPORTED_CAPABILITY' });
-    assert.equal(calls, 0);
+    const guarded = native({ model: 'cloudflare/clef', fetchImpl: async () => { calls++; return Response.json({}, { status: 400 }); } });
+    await assert.rejects(guarded.createDecision({ state: { nested: 'photo' }, assets: { photo: asset }, questions }), { code: 'HTTP_ERROR', status: 400, source: 'provider' });
+    await assert.rejects(guarded.evaluate({ state: 'Text', questions: { q: box('Target') } }), { code: 'HTTP_ERROR', status: 400, source: 'provider' });
+    assert.equal(calls, 2);
     assert.equal(native({ model: '~typesafe/jev-latest' }).getCapabilities().boxes, true);
 });
 

@@ -70,13 +70,14 @@ test('OpenRouter System One CLI rejects model listing before credential lookup o
 
 test('native OpenRouter routes preflight offline, enforce one fallback owner and preserve extraction metadata', async () => {
     let calls = 0;
-    const configured = { type: 'openrouter-decisions', apiKey: 'fixture', model: 'vendor/model', fetchImpl: async () => {
+    const configured = { type: 'openrouter-decisions', apiKey: 'fixture', model: 'vendor/model', fetchImpl: async (_url, init) => {
+        if (init.method === 'GET') return Response.json({ data: [] });
         calls++; return Response.json({ model: 'served', answers: { q: { type: 'noul', noul: 0.8 } }, usage });
     } };
     const routes = { auto: { policy: 'deterministic', candidates: ['a', 'b'], priority: ['a'], failover: { routes: ['b'], maxAttempts: 2 } },
         a: { config: configured }, b: { config: { ...configured, model: 'vendor/second' } } };
     const router = createDecisionRouter({ defaultRoute: 'auto', routes });
-    assert.equal(router.inspect(request).outcome, 'selected'); assert.equal(calls, 0);
+    assert.equal(router.inspect(request).outcome, 'unresolved'); assert.equal(calls, 0);
     assert.equal((await router.evaluate(request)).meta.probabilitySource, 'native');
     assert.throws(() => createDecisionRouter({ defaultRoute: 'auto', routes: { ...routes,
         a: { config: { ...configured, providerPreferences: { allow_fallbacks: true } } } } }), { code: 'CONFIGURATION_ERROR' });

@@ -119,12 +119,22 @@ test('Anthropic request ceiling is opt-in, endpoint-specific, and separate from 
     assert.throws(() => provider({ parameters: { thread: { type: 'create' } } }), { code: 'CONFIGURATION_ERROR' });
 });
 
-test('threads share a finite deadline across replay and discard invalid output before the next create', async () => {
+test('threads share a finite deadline across replay and discard invalid output before the next create', async t => {
     const bodies = [];
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const advance = ms => { now += ms; t.mock.timers.tick(ms); };
     const thread = provider({ timeoutMs: 30, fetchImpl: async (_url, init) => {
         const body = JSON.parse(init.body); bodies.push(body);
-        if (bodies.length === 2) return Response.json({ error: { details: { error_code: 'thread_not_found' } } }, { status: 404 });
-        if (bodies.length === 3) return new Promise(() => {});
+        if (bodies.length === 2) {
+            advance(20);
+            return Response.json({ error: { details: { error_code: 'thread_not_found' } } }, { status: 404 });
+        }
+        if (bodies.length === 3) {
+            advance(10); // The replay exhausts the original 30 ms budget.
+            return new Promise(() => {});
+        }
         if (bodies.length === 4) return Response.json({ ...reply('invalid'), content: [{ type: 'text', text: '{}' }] });
         return Response.json(reply(String(bodies.length)));
     } }).createThread({ questions });

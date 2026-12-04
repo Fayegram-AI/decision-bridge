@@ -52,7 +52,7 @@ contract. The following additional forms are checked before dispatch:
 | OpenAI Decisions | Supported; preserving order | Supported | Supported | Supported | Unsupported |
 | Cloudflare Clef / Clef-flash | Supported; images before text | Supported | Supported; ordered levels | Unsupported | Unsupported |
 | Cloudflare Clef-omni | Supported; images before audio/video/text | Supported | Supported; ordered levels | Unsupported | Unsupported |
-| OpenRouter native | Ordered text; media per verified model profile | Per profile | Per profile | Unsupported | Decisions catalog with `api: 'decisions'` |
+| OpenRouter native | Ordered text and media | Forwarded to OpenRouter | Forwarded to OpenRouter | Unsupported | Decisions catalog with `api: 'decisions'` |
 | Gemini Decisions | Ordered text, images, audio, video and PDFs; supported remote references | Supported | Supported | Unsupported | Supported model metadata |
 | OpenAI-compatible / OpenRouter generative / Anthropic | Unsupported | Unsupported | Unsupported | Unsupported | Supported; service-specific catalog |
 
@@ -67,12 +67,11 @@ Omni additionally accepts embedded audio clips and videos; service counts remain
 upstream. The optional capability fields `audio`, `videos`, `maxAudioClips`, and
 `maxVideos` normalize to
 false/zero when omitted, preserving legacy custom profiles. Cloudflare's older
-models reject audio/video before inference. OpenRouter also enables common audio/video
-for `cloudflare/clef-omni` and `google/gemini-decision-1`; see its [native guide](../guides/OPENROUTER_NATIVE.md).
+models reject audio/video before inference. OpenRouter checks model support for forwarded audio and video. See its
+[native guide](../guides/OPENROUTER_NATIVE.md).
 
 Jev additionally supports `box` questions on `jev-latest`, `jev-preview` and pinned
-1.14+ models when `dangerZone.images` is enabled. Native OpenRouter enables boxes
-for its verified Jev 1.14/latest profiles. Other built-ins reject box questions.
+1.14+ models when `dangerZone.images` is enabled. Native OpenRouter forwards box questions for the selected model. Other built-ins reject box questions.
 See the [Jev guide](../guides/JEV.md) for asset placement and experimental opt-ins.
 
 OpenAI additionally supports `conversation`, `toolHistory`, `remoteImages` and
@@ -94,8 +93,7 @@ requires explicit `mimeType`; direct Gemini documents are PDFs. Gemini also requ
 for remote images. See the [Gemini guide](../guides/GEMINI_DECISIONS.md).
 
 `documentMimeTypes` lists accepted inline document MIME types. Custom providers
-that enable documents without this list retain PDF-only input. OpenRouter's
-Google and ScaleDown profiles declare their supported document formats; see
+that enable documents without this list retain PDF-only input. OpenRouter declares `*/*` and forwards the document MIME type for the service to check. See
 [OpenRouter media](../guides/OPENROUTER_NATIVE.md#common-media-and-capability-profiles).
 
 `imageResolutions` and `videoResolutions` list supported common `resolution` values;
@@ -143,8 +141,8 @@ content, typed values, rounding, capacity rejection, Gateway, and CLI examples.
 ## Native OpenRouter
 
 Use `openrouter-decisions` for native model IDs and `openrouter-extraction` for
-extraction fields/assets. Rich common capabilities use verified model profiles;
-native responses preserve optional distributions and confidence. See the
+extraction fields/assets. The SDK validates the request format and OpenRouter determines model support.
+Native responses preserve optional distributions and confidence. See the
 [OpenRouter native guide](../guides/OPENROUTER_NATIVE.md) for endpoints, media,
 routing ownership, metadata, CLI and result contracts.
 

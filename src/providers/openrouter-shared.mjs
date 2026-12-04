@@ -4,6 +4,7 @@ import { DecisionError, requireCondition as check, withResponseMeta } from '../e
 import { cloneJson, freezeJson, isRecord } from '../validation.mjs';
 import { isTextWithinLimit } from '../input.mjs';
 import { JsonTransport, parseBaseURL, validateApiKey } from '../transport.mjs';
+import { DEFAULT_TIMEOUT_MS, DEFAULT_RESPONSE_BYTES } from '../response-transport.mjs';
 import { providerEnvironmentValue } from '../runtime-env.mjs';
 
 export function openRouterModel(value) {
@@ -41,12 +42,32 @@ export function openRouterSettings(input = {}, { extraction = false } = {}) {
     return { ...options, model, ...(extraction ? {} : { api }), providerPreferences, maxRequestBytes, baseURL: endpoint.baseURL };
 }
 
-export function openRouterTransport(settings) {
+// Keep resolved credentials private when grouping catalog lookups across models.
+const catalogContexts = new WeakMap();
+
+export function hasOpenRouterCatalog(provider) {
+    return catalogContexts.has(provider);
+}
+
+export function sameOpenRouterCatalog(provider, source) {
+    const a = catalogContexts.get(provider);
+    // Offline inspection may have only the normalized route configuration.
+    const b = catalogContexts.get(source) ?? source;
+    return a.api === b.api && a.baseURL === b.baseURL && a.apiKey === b.apiKey &&
+        a.fetchImpl === b.fetchImpl && (a.maxRetries ?? 0) === (b.maxRetries ?? 0) &&
+        (a.timeoutMs ?? DEFAULT_TIMEOUT_MS) === (b.timeoutMs ?? DEFAULT_TIMEOUT_MS) &&
+        (a.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES) === (b.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES);
+}
+
+export function openRouterTransport(settings, provider) {
     const key = validateApiKey(settings.apiKey === undefined && settings.baseURL === 'https://openrouter.ai'
         ? providerEnvironmentValue('OPENROUTER_API_KEY') : settings.apiKey, 'OPENROUTER_API_KEY');
     const options = Object.fromEntries(TRANSPORT_FIELDS.filter(k => settings[k] !== undefined).map(k => [k, settings[k]]));
-    return new JsonTransport({ maxRetries: 0, ...options, baseURL: settings.baseURL,
+    const transport = new JsonTransport({ maxRetries: 0, ...options, baseURL: settings.baseURL,
         headers: { authorization: `Bearer ${key}` }, secrets: [key], errorDecoder: openRouterError });
+    if (settings.api !== 'systemone') catalogContexts.set(provider, { ...options,
+        api: settings.api, baseURL: settings.baseURL, apiKey: key, transport });
+    return transport;
 }
 
 /** Classify explicit admission failures for local recovery without exposing upstream input. */
@@ -86,14 +107,31 @@ export function openRouterMeta(data, meta, model) {
         ...(data.provider === undefined ? {} : { upstreamProvider: data.provider }) };
 }
 
-export async function openRouterModels(transport, options) {
+const identifiable = card => isRecord(card) && typeof card.id === 'string' && card.id.trim();
+
+async function readCatalogue(transport, endpoint, options, project) {
     const { data, meta } = await transport.request('GET', '/api/v1/models', undefined, options,
-        { endpoints: '/api/alpha/decisions' });
+        { endpoints: endpoint });
     return withResponseMeta(meta, () => {
         const catalogue = cloneJson(data, 'OpenRouter model catalogue', 'INVALID_RESPONSE');
-        check(isRecord(catalogue) && Array.isArray(catalogue.data) && catalogue.data.every(m => isRecord(m) && typeof m.id === 'string' && m.id.trim()),
+        check(isRecord(catalogue) && Array.isArray(catalogue.data),
             'Invalid OpenRouter model catalogue.', 'INVALID_RESPONSE');
-        const { data: cards, ...metadata } = catalogue;
+        return project(catalogue);
+    });
+}
+
+// Ignore unidentifiable rows during selection. A wholly broken list is a failed refresh.
+export function routingModelCards(provider, endpoint, signal) {
+    return readCatalogue(catalogContexts.get(provider).transport, endpoint, { signal }, ({ data }) => {
+        const cards = data.filter(identifiable);
+        check(!data.length || cards.length, 'Invalid OpenRouter model catalogue.', 'INVALID_RESPONSE');
+        return cards;
+    });
+}
+
+export function openRouterModels(transport, endpoint, options) {
+    return readCatalogue(transport, '/api/alpha/' + endpoint, options, ({ data: cards, ...metadata }) => {
+        check(cards.every(identifiable), 'Invalid OpenRouter model catalogue.', 'INVALID_RESPONSE');
         return freezeJson({ ...metadata, models: cards.map(m => ({ ...m, name: m.id })) });
     });
 }

@@ -128,7 +128,7 @@ A rule matches only when all its conditions hold. For a list, every listed fact 
 present. Conditions can use `operation`, `modalities`, `questionTypes`, `fieldTypes`,
 and caller `labels`. Each matching `require` rule keeps only the eligible targets named
 by that rule; multiple requirements must all be satisfied. Preferences cannot bring an
-excluded target back. The first matching preference that contains an eligible target
+excluded target back. After any OpenRouter catalog checks, the first matching preference that contains a remaining target
 wins, using its route order. The router then checks `priority` if no preference resolves
 the choice. Targets outside these lists have no implicit rank, and registration order
 never breaks a tie. You can omit rules and priority when only one target is eligible.
@@ -140,6 +140,50 @@ Its report distinguishes verified candidates from provisional ones that still ne
 checks, and identifies missing selector settings for unattended use. If preparation or
 custom initialization is needed, `validationScope` is `structure` and `outcome` stays
 `unresolved`; the remaining checks run during execution.
+
+## OpenRouter catalog
+
+When Core chooses a native OpenRouter Decisions or Extractions model, it checks
+the request's input types against each model's advertised `architecture.input_modalities`.
+Documents use the catalog's `file` label. Naming a route or supplying a request
+`model` bypasses discovery. System One and generative presets use their existing
+selection policies.
+
+The router fetches the endpoint catalog on demand and keeps input types in
+memory for eight hours. The first selection that needs them after expiry
+refreshes them. If a rule or priority guarantees a winner outside the catalog
+and failover is disabled, Core skips the lookup. Concurrent calls share the
+lookup within the same endpoint, origin, account and transport. Each CLI
+process starts cold.
+
+To refresh after two hours, use the following `routes.auto` policy with two
+configured targets. Set `openRouterCatalog` to `false` to disable discovery.
+
+```json
+{
+    "policy": "deterministic",
+    "candidates": ["first", "second"],
+    "priority": ["first", "second"],
+    "openRouterCatalog": { "ttlMs": 7200000 }
+}
+```
+
+A fresh entry that omits a required input excludes the model. Among eligible
+OpenRouter candidates, a fresh match takes precedence over a stale match,
+then an unknown. Other providers remain in contention. Required rules apply
+before this comparison. Preferences and priority apply afterward. If discovery
+fails, Core keeps the previous catalog and waits 30 seconds before retrying.
+Stale omissions, missing or conflicting entries and opaque state yield unknown
+support. Structured question instructions or rubric descriptions can contain
+additional media. Core can still rule out a model that lacks a known input,
+but otherwise reports `unknown` for these questions.
+
+`inspect().routes` and `meta.routing.candidates` report `catalog.freshness`
+(`fresh`, `stale`, `missing`) and `catalog.inputs` (`match`, `mismatch`,
+`unknown`) when comparisons apply. Offline inspection can use a warm cache.
+Its outcome is `unresolved` when pending discovery could affect selection.
+A match covers input types only. `modelSupport: 'unverified'` indicates that OpenRouter still
+checks formats, limits, question and field support, and account access.
 
 ## Decision-assisted selection
 
@@ -244,6 +288,8 @@ records, support `concurrency` (default 4, range 1–64) and `stopOnError`, and 
 entry route per batch. Auto selects independently for each item. Clarification is
 serialized in input order and answers apply only to that request.
 Inputs and shared call constraints are snapshotted before preparation starts.
+JSON nesting and node limits apply independently to each request. Each selected
+provider also enforces its own request limits.
 Preparation or preflight failure rejects the batch before router-issued inference;
 later execution failures become per-item records. Selection refreshes eligibility
 for each item and again after clarification admission, so queued items account for

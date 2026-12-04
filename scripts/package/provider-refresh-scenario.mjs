@@ -12,12 +12,12 @@ const provider = createProvider({ type: 'openrouter-decisions', model: 'vendor/m
     return Response.json({ model: 'served', answers: { q: { type: 'noul', noul: 0.8 } }, usage });
 } });
 assert.equal((await createBridge({ provider }).evaluate({ state: 'Evidence', questions })).meta.probabilitySource, 'native');
-const media = createProvider({ type: 'openrouter-decisions', model: 'google/gemini-decision-1', apiKey: 'fixture', fetchImpl: async (_url, init) => {
-    assert.equal(JSON.parse(init.body).model, 'google/gemini-decision-1');
+const media = createProvider({ type: 'openrouter-decisions', model: 'vendor/new-media-model', apiKey: 'fixture', fetchImpl: async (_url, init) => {
+    assert.equal(JSON.parse(init.body).model, 'vendor/new-media-model');
     assert.deepEqual(JSON.parse(init.body).state, [{ type: 'file', file: { file_data: 'data:text/csv;base64,YQ==' } }]);
     return Response.json({ model: 'served', answers: { q: { type: 'noul', noul: 0.812345, confidence: 0.712345 } }, usage });
 } });
-const mediaResult = await createBridge({ provider: media }).evaluate({ model: ' google/gemini-decision-1 ',
+const mediaResult = await createBridge({ provider: media }).evaluate({ model: ' vendor/new-media-model ',
     input: [{ type: 'document', dataUrl: 'data:text/csv;base64,YQ==' }], questions });
 assert.equal(mediaResult.meta.schemaVersion, 7);
 assert.equal(mediaResult.meta.openRouter.answers.q.confidence, 0.712345);
@@ -62,10 +62,13 @@ const nativeAnswer = await new NativeRouter({ model: 'vendor/model' }).createDec
     questions: { pick: { type: 'choice', instructions: 'Choose', criteria: { a: null, b: ['B'] } } } });
 const optionalDistribution: Readonly<Record<string, number>> | undefined = nativeAnswer.decision.answers.pick.probabilities;
 const nativeExtractor = nativeExtraction({ type: 'openrouter-extraction', model: 'vendor/model' });
+const catalogName: string = (await nativeExtractor.listModels()).models[0].name;
+const scope: 'adapter' | undefined = new NativeRouter().getCapabilities().capabilityScope;
+void [catalogName, scope];
 await nativeExtractor.createExtraction({ fields: { name: { type: 'text', unit: 'label' } },
     assets: { photo: { format: 'webp', data_base64: 'fixture' } } });
-const documentTypes: readonly string[] | undefined = new NativeRouter({ model: 'google/gemini-decision-1' }).getCapabilities().documentMimeTypes;
-const metadata = await new NativeRouter({ model: 'google/gemini-decision-1' }).evaluate({ input: [{ type: 'document', dataUrl: 'data:text/csv;base64,YQ==' }],
+const documentTypes: readonly string[] | undefined = new NativeRouter({ model: 'vendor/new-media-model' }).getCapabilities().documentMimeTypes;
+const metadata = await new NativeRouter({ model: 'vendor/new-media-model' }).evaluate({ input: [{ type: 'document', dataUrl: 'data:text/csv;base64,YQ==' }],
     questions: { ready: { type: 'noul', instructions: 'Ready?' } } });
 const optionalNoulConfidence: number | undefined = metadata.meta?.openRouter?.answers?.ready?.confidence;
 const listResult = await nativeExtractor.extract({ images: ['fixture'], fields: { names: { type: 'list', items: 'text' } } });

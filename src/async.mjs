@@ -1,10 +1,11 @@
 import { DecisionError, requireCondition as check } from './errors.mjs';
+import { isPlatformInstance } from './runtime-types.mjs';
 
 // Carry absolute deadlines through our nested AbortSignals without changing their public shape.
 const signalDeadlines = new WeakMap();
 
 export function validateSignal(signal) {
-  check(signal === undefined || signal instanceof AbortSignal,
+  check(signal === undefined || isPlatformInstance(signal, AbortSignal, 'aborted'),
     'signal must be an AbortSignal.', 'CONFIGURATION_ERROR');
 }
 

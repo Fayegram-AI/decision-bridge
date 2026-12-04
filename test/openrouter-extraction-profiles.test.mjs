@@ -1,9 +1,8 @@
-// Extraction fixtures cover adapter-specific fields/assets and reusable common snapshots.
+// Extraction requests retain upstream fields and assets across common and native calls.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createExtractionProvider, extractBatch } from '../src/extraction/index.mjs';
 import { prepareOpenRouterExtraction } from '../src/extraction/openrouter.mjs';
-import { validateExtractionStructure } from '../src/extraction/validation.mjs';
 import { image, asset } from './jev-fixtures.mjs';
 
 const fields = { name: { type: 'text' } };
@@ -24,59 +23,33 @@ test('asset-only extraction accepts omitted/empty state and does not require ref
     }
     assert.throws(() => native({}), { code: 'VALIDATION_ERROR' });
     assert.throws(() => native({ state: null, assets: { photo: asset } }));
-    assert.throws(() => native({ state: 'Read the invoice', assets: { photo: asset } }));
-    native({ state: 'Read photo', assets: { photo: asset } });
-    native({ state: 'Read the invoice', assets: { photo: asset }, fields: { name: { type: 'text', instructions: 'Read photo' } } });
-    for (const state of ['photo', undefined]) {
-        assert.throws(() => native({ state, assets: { photo: asset, second: webp },
-            fields: { name: { type: 'text', instructions: 'photo' } } }));
+    native({ state: 'Read the invoice', assets: { photo: asset } });
+});
+
+test('field, asset and reference support is decided upstream for existing and unfamiliar IDs', async () => {
+    for (const model of ['scaledown/extract', 'vendor/future']) {
+        const request = { state: 'Read file', assets: { file: pdf, photo: webp },
+            fields: { date: { type: 'date', unit: 'label', null_threshold: 0 } }, reference_date: '2026-11-13' };
+        let calls = 0;
+        const provider = createExtractionProvider({ type: 'openrouter-extraction', model, apiKey: 'fixture',
+            fetchImpl: async (_url, init) => {
+                calls++;
+                const body = JSON.parse(init.body);
+                assert.deepEqual(body, { ...request, model, provider: { allow_fallbacks: false } });
+                return Response.json({}, { status: 400 });
+            } });
+        await assert.rejects(provider.createExtraction(request), { code: 'HTTP_ERROR', status: 400, source: 'provider' });
+        assert.equal(calls, 1);
     }
 });
 
-test('Clairic, ScaleDown and text-only extraction profiles enforce media formats', () => {
-    native({ assets: { photo: webp } });
-    assert.throws(() => native({ assets: { file: pdf } }), { code: 'UNSUPPORTED_CAPABILITY' });
-    for (const file of [pdf, asset]) {
-        native({ assets: { file } }, 'scaledown/extract');
-        native({ state: 'file', assets: { file } }, 'scaledown/extract');
-        assert.throws(() => native({ state: 'Read file', assets: { file } }, 'scaledown/extract'));
-    }
-    assert.throws(() => native({ assets: { file: webp } }, 'scaledown/extract'), { code: 'UNSUPPORTED_CAPABILITY' });
-    assert.throws(() => native({ assets: { a: asset, b: asset } }, 'scaledown/extract'));
-    for (const model of ['inception/mercury-decide', 'inference-net/schematron-v2-small', 'inference-net/schematron-v2-turbo',
-        'levanto/sage-2', 'perplexity/pplx-decider-v1.3', 'perplexity/pplx-decider-flash-v1.3:free']) {
-        assert.throws(() => native({ assets: { file: asset } }, model), { code: 'UNSUPPORTED_CAPABILITY' });
-    }
-    native({ assets: { file: pdf } }, 'vendor/future');
-});
-
-test('model-aware field rules retain general grammar for unknown extraction IDs', () => {
-    for (const type of ['text', 'date', 'time', 'datetime']) native({ state: 'Evidence', fields: { q: { type, unit: 'label', null_threshold: 0.2 } } });
-    native({ state: 'Evidence', fields: { q: { type: 'list', items: 'number', integer: true, decimals: 2, unit: 'USD' } } });
-    assert.throws(() => validateExtractionStructure({ state: 'Evidence', fields: { q: { type: 'list', items: 'number', integer: true } } }));
-    for (const type of ['list', 'estimate', 'forecast']) {
-        const spec = type === 'list' ? { type, items: 'text' } : { type, min: 0, max: 1, ...(type === 'forecast' ? { horizon: 2, interval: 'day' } : {}) };
-        native({ state: 'Evidence', fields: { q: spec } });
-        assert.throws(() => native({ state: 'Evidence', fields: { q: { ...spec, null_threshold: 0.5 } } }), { code: 'UNSUPPORTED_CAPABILITY' });
-    }
-    assert.throws(() => native({ state: 'Evidence', fields: { q: { type: 'text', null_threshold: 0 } } }));
-    for (const model of ['inference-net/schematron-v2-small', 'levanto/sage-2', 'perplexity/pplx-decider-v1.3:free', 'scaledown/extract']) {
-        for (const q of [{ type: 'text', unit: 'label' }, { type: 'list', items: 'text', unit: 'label' },
-            { type: 'list', items: 'text', null_threshold: 0.5 }]) assert.throws(() => native({ state: 'Evidence', fields: { q } }, model), { code: 'UNSUPPORTED_CAPABILITY' });
-        assert.throws(() => native({ state: 'Evidence', reference_date: '2026-11-13' }, model), { code: 'UNSUPPORTED_CAPABILITY' });
-    }
-    for (const model of ['inference-net/schematron-v2-turbo', 'levanto/sage-2']) {
-        native({ state: 'Evidence', fields: { q: { type: 'number', integer: true } } }, model);
-        assert.throws(() => native({ state: 'Evidence', fields: { q: { type: 'number', unit: 'USD' } } }, model));
-    }
-    for (const model of ['inception/mercury-decide', 'perplexity/pplx-decider-flash-v1.3', 'scaledown/extract']) {
-        native({ state: 'Evidence', fields: { q: { type: 'list', items: 'text' } } }, model);
-        for (const q of [{ type: 'date' }, { type: 'list', items: 'number' }]) assert.throws(() => native({ state: 'Evidence', fields: { q } }, model));
-    }
-    native({ state: 'Evidence', fields: { q: { type: 'list', items: 'number', integer: false, unit: 'label', null_threshold: 0 } } }, 'vendor/future');
-    for (const q of [{ type: 'list', items: 'text', integer: true }, { type: 'text', integer: true },
-        { type: 'number', decimals: 7 }, { type: 'forecast', min: 0, max: 1, horizon: 65, interval: 'day' }]) {
-        assert.throws(() => native({ state: 'Evidence', fields: { q } }, 'vendor/future'));
+test('endpoint-wide field grammar applies to every extraction ID', () => {
+    for (const model of ['cloudflare/clairic', 'vendor/future']) {
+        native({ state: 'Evidence', fields: { q: { type: 'list', items: 'number', integer: true, unit: 'USD', null_threshold: 0 } } }, model);
+        for (const q of [{ type: 'list', items: 'text', integer: true }, { type: 'text', integer: true },
+            { type: 'number', decimals: 7 }, { type: 'forecast', min: 0, max: 1, horizon: 65, interval: 'day' }]) {
+            assert.throws(() => native({ state: 'Evidence', fields: { q } }, model), { code: 'VALIDATION_ERROR' });
+        }
     }
 });
 

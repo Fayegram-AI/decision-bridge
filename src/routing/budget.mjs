@@ -1,9 +1,8 @@
 // Work, human interaction and total elapsed time have independent deadlines.
-import { deadline, withSignal, abortError, validateSignal } from '../async.mjs';
+import { deadline, withSignal, abortError } from '../async.mjs';
 import { DecisionError } from '../errors.mjs';
 
 export function routingBudget(options, call, started = performance.now()) {
-    validateSignal(call.signal);
     const overall = call.timeoutMs === undefined ? undefined : deadline(Math.max(1, Math.floor(call.timeoutMs - (performance.now() - started))), call.signal);
     const signal = overall?.signal ?? call.signal;
     const limit = options.workTimeoutMs ?? 60000;

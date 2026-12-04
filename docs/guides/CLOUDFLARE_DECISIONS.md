@@ -193,9 +193,8 @@ Audio supports WAV (`audio/wav`, alias `audio/x-wav`) and MP3 (`audio/mpeg`, ali
 `audio/mp3`). Video supports MP4 (`video/mp4`) and WebM (`video/webm`). Common
 audio/video parts accept only `type` and `dataUrl`; remote URLs, paths, image
 detail, and caller-provided durations are rejected. Clef and Clef-flash reject
-audio/video before dispatch. OpenRouter's separate
-[Clef-omni profile](OPENROUTER_NATIVE.md#common-media-and-capability-profiles)
-also supports audio/video, with its own ordered-input contract.
+audio/video before dispatch. For audio/video through OpenRouter, use the
+[OpenRouter ordered-input format](OPENROUTER_NATIVE.md#common-media-and-capability-profiles).
 
 Inspectors validate canonical base64, MIME/header consistency and supported
 container structure. Service count, decoded-size and duration limits are handled

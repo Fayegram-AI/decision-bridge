@@ -163,6 +163,16 @@ test('transport rejects oversized outbound payload before issuing a call', async
   assert.equal(calls, 0);
 });
 
+test('transport invokes a supplied fetch as a standalone function', async () => {
+    let receiver;
+    const transport = new JsonTransport({ baseURL: 'https://example.com', fetchImpl: function () {
+        receiver = this;
+        return jsonResponse({ ok: true });
+    } });
+    assert.deepEqual((await transport.request('GET', '/test')).data, { ok: true });
+    assert.equal(receiver, undefined);
+});
+
 test('transport enforces declared and streamed inbound byte limits', async () => {
   for (const headers of [{}, { 'content-length': '10000' }]) {
     const transport = new JsonTransport({ baseURL: 'https://example.com', maxResponseBytes: 5,

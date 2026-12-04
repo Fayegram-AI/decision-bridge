@@ -52,7 +52,7 @@ test('both hosted Clairic models apply current field constraints before dispatch
         ]) await assert.rejects(provider.extract({ state: 'Invoice', fields }), { code: 'VALIDATION_ERROR' });
         assert.equal(calls.length, 0);
 
-        const lists = { ['x'.repeat(64)]: { type: 'list', items: 'number', integer: true, decimals: 6, unit: 'USD' },
+        const lists = { ['x'.repeat(64)]: { type: 'list', items: 'number', integer: false, decimals: 6, unit: 'USD' },
             date: { type: 'date', null_threshold: 0.2 } };
         await provider.extract({ state: 'Invoice', fields: lists });
         assert.deepEqual(calls[0].input.fields, lists);
@@ -101,7 +101,7 @@ test('PDF preflight rejects invalid evidence and applies attachment and serializ
         [{ ...pdf, base64: 'JVBERi1=' }], ['data:application/pdf;base64,AAAA'],
         [pdf, pdf, pdf, pdf, pdf],
     ]) assert.throws(() => validateExtractionRequest({ ...input, documents }), { code: 'VALIDATION_ERROR' });
-    assert.doesNotThrow(() => validateExtractionRequest({ ...input, images: Array(5).fill(image), documents: [] }));
+    assert.throws(() => validateExtractionRequest({ ...input, images: Array(5).fill(image), documents: [] }), { code: 'VALIDATION_ERROR' });
     assert.throws(() => validateExtractionRequest({ ...input, images: Array(4).fill(image), documents: [pdf] }),
         { code: 'VALIDATION_ERROR' });
 
@@ -128,7 +128,9 @@ test('PDF preflight rejects invalid evidence and applies attachment and serializ
         { code: 'REQUEST_TOO_LARGE' });
     const state = ' '.repeat(16 * MiB);
     const raised = { maxRequestBytes: 64 * MiB };
-    assert.doesNotThrow(() => validateExtractionRequest({ ...input, state }, raised));
+    const overhead = Buffer.byteLength(JSON.stringify({ ...input, state: '', model: 'clairic' }));
+    assert.doesNotThrow(() => validateExtractionRequest({ ...input, state: state.slice(overhead) }, raised));
+    assert.throws(() => validateExtractionRequest({ ...input, state: state.slice(overhead - 1) }, raised), { code: 'REQUEST_TOO_LARGE' });
     assert.throws(() => validateExtractionRequest({ ...withPdf, state }, raised), { code: 'REQUEST_TOO_LARGE' });
 });
 
@@ -154,7 +156,7 @@ test('binding keeps inference options in inputs and execution/Gateway options se
 });
 
 test('extraction preflight is offline, checks structure and client budgets before dispatch', async () => {
-    assert.equal(validateExtractionRequest({ images: Array(5).fill(image), fields: { x: { type: 'text' } } }).model, 'clairic');
+    assert.equal(validateExtractionRequest({ images: Array(4).fill(image), fields: { x: { type: 'text' } } }).model, 'clairic');
     const { provider, calls } = fixture({ maxRequestBytes: 100 });
     await assert.rejects(provider.extract(request), { code: 'REQUEST_TOO_LARGE', source: 'client' });
     for (const bad of [
@@ -180,12 +182,35 @@ test('malformed required extraction results fail while additional JSON remains p
 test('extraction batches preflight every array request and retain order and failures', async () => {
     const { provider, calls } = fixture();
     await assert.rejects(extractBatch(provider, [request, { ...request, fields: {} }]), { code: 'VALIDATION_ERROR' });
+    const rows = Object.defineProperty([request], Symbol.iterator, { value: () => assert.fail('Unexpected iterator call') });
+    await assert.rejects(extractBatch(provider, rows), { code: 'VALIDATION_ERROR' });
     assert.equal(calls.length, 0);
     const results = await extractBatch(provider, [request, request], { concurrency: 2 });
     assert.deepEqual(results.map(row => [row.index, row.ok]), [[0, true], [1, true]]);
     const controller = new AbortController(); controller.abort();
     await assert.rejects(provider.extract(request, { signal: controller.signal }), { code: 'ABORTED' });
     assert.equal(calls.length, 2);
+});
+
+test('saved extraction results retain the native response JSON budget on both providers', async () => {
+    const input = { state: 'Invoice', fields: { text: { type: 'text' } } };
+    let extension = 'leaf';
+    for (let level = 0; level < 99; level++) extension = [extension];
+    const native = { ...response(input), extension };
+    const providers = [
+        new CloudflareExtractionProvider({ transport: 'binding', ai: { async run() { return json(native); } } }),
+        new OpenRouterExtractionProvider({ model: 'cloudflare/clairic', apiKey: 'fixture', fetchImpl: async () => json(native) }),
+    ];
+    for (const provider of providers) {
+        const saved = JSON.parse(JSON.stringify(await provider.extract(input)));
+        assert.deepEqual(provider.validateResult(saved, input), saved);
+        assert.throws(() => provider.validateResult({ ...saved, extraction: { ...native, extension: [extension] } }, input),
+            { code: 'INVALID_RESPONSE' });
+        for (const key of ['meta', 'extraction', 'extension']) {
+            const accessor = Object.defineProperty({ ...saved }, key, { enumerable: true, get() { assert.fail('Unexpected getter'); } });
+            assert.throws(() => provider.validateResult(accessor, input), { code: 'INVALID_RESPONSE' });
+        }
+    }
 });
 
 test('structured binding allocation errors preserve status and do not retry', async () => {

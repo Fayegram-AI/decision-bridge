@@ -3,17 +3,24 @@ import { requireCondition as check, withResponseMeta } from '../errors.mjs';
 import { freezeJson, isRecord } from '../validation.mjs';
 import { serializeRequestBody } from '../transport.mjs';
 import { embeddedDataUrl } from '../embedded.mjs';
-import { openRouterSettings, openRouterTransport, openRouterRequest, openRouterResponse, openRouterMeta } from '../providers/openrouter-shared.mjs';
+import { openRouterSettings, openRouterTransport, openRouterRequest, openRouterResponse, openRouterMeta, openRouterModels } from '../providers/openrouter-shared.mjs';
 import { validateOpenRouterAssets } from '../providers/openrouter-assets.mjs';
-import { validateExtractionStructure, validateExtractionField, validateExtractionResponse } from './validation.mjs';
+import { validateExtractionField } from './fields.mjs';
+import { validateExtractionResponse } from './response.mjs';
+import { validateExtractionStructure } from './validation.mjs';
 import { extractionResult } from './result.mjs';
-import { validateOpenRouterFields } from './openrouter-profile.mjs';
 
 const common = ['type', 'instructions', 'null_threshold'];
 const predictive = ['min', 'max', 'step', 'scale', 'unit'];
 const keys = { text: ['unit'], date: ['unit'], datetime: ['unit'], time: ['unit'], number: ['unit', 'integer', 'decimals'],
     duration: ['unit', 'integer', 'decimals'], list: ['items', 'unit', 'integer', 'decimals'], estimate: predictive,
     forecast: [...predictive, 'horizon', 'interval'] };
+
+function supportedField(spec) {
+    return isRecord(spec) && typeof spec.type === 'string' && Object.hasOwn(keys, spec.type) &&
+        Object.keys(spec).every(key => common.includes(key) || keys[spec.type].includes(key)) &&
+        (spec.type !== 'list' || typeof spec.items === 'string');
+}
 
 export function prepareOpenRouterExtraction(input, settings = {}) {
     const request = openRouterRequest(input, settings, ['state', 'fields', 'assets', 'reference_date']);
@@ -22,8 +29,7 @@ export function prepareOpenRouterExtraction(input, settings = {}) {
         'Extraction requires state text or assets.');
     check(isRecord(request.fields) && Object.keys(request.fields).length > 0, 'Extraction requires named fields.');
     for (const [name, spec] of Object.entries(request.fields)) {
-        check(name.trim() && isRecord(spec) && Object.hasOwn(keys, spec.type) && Object.keys(spec).every(k => [...common, ...keys[spec.type]].includes(k)),
-            'Invalid extraction field.');
+        check(name.trim() && supportedField(spec), 'Invalid extraction field.');
         validateExtractionField(spec, { allowZeroThreshold: true, numericListInteger: true });
         check(spec.decimals === undefined || spec.decimals <= 6, 'OpenRouter decimals must be between 0 and 6.');
         if (spec.type === 'forecast') check(spec.horizon !== undefined && spec.horizon <= 64 && spec.interval !== undefined,
@@ -31,7 +37,6 @@ export function prepareOpenRouterExtraction(input, settings = {}) {
     }
     check(request.reference_date === undefined || typeof request.reference_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(request.reference_date),
         'reference_date must be an ISO date.');
-    validateOpenRouterFields(request);
     serializeRequestBody(request, settings.maxRequestBytes);
     validateOpenRouterAssets(request, { extraction: true });
     return freezeJson(request);
@@ -42,6 +47,7 @@ function prepareCommonExtraction(input, settings) {
     const request = validateExtractionStructure(input, { allowZeroThreshold: true, numericListInteger: true, allowDocuments: false });
     check(request.options === undefined || Object.keys(request.options).length === 0,
         'Cloudflare extraction options are not portable; configure OpenRouter providerPreferences.options explicitly.', 'UNSUPPORTED_CAPABILITY');
+    check(Object.values(request.fields).every(supportedField), 'OpenRouter does not support this extraction field.', 'UNSUPPORTED_CAPABILITY');
     const assets = {};
     const occupied = JSON.stringify(request);
     const refs = (request.images ?? []).map((image, index) => {
@@ -104,8 +110,9 @@ export class OpenRouterExtractionProvider {
     constructor(options = {}) {
         this.#settings = openRouterSettings(options, { extraction: true });
         this.defaultModel = this.#settings.model;
-        this.#transport = openRouterTransport(this.#settings);
+        this.#transport = openRouterTransport(this.#settings, this);
     }
+    listModels(options = {}) { return openRouterModels(this.#transport, 'extractions', options); }
     validate(input) { return prepareCommonExtraction(input, this.#settings).request; }
     validateResult(result, input) {
         const request = this.validate(input);

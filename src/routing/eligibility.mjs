@@ -3,6 +3,7 @@ import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { freezeJson } from '../validation.mjs';
 import { matches, requestFacts, publicTarget } from './context.mjs';
 import { cooldownKey } from './cooldown.mjs';
+import { preferredCandidates } from './openrouter-catalog.mjs';
 
 const EXCLUSIONS = new Set(['VALIDATION_ERROR', 'UNSUPPORTED_CAPABILITY', 'UNSUPPORTED_OPERATION', 'REQUEST_TOO_LARGE', 'INPUT_TOO_LARGE']);
 
@@ -35,7 +36,9 @@ export function eligible(registry, policy, request, operation, call, cooldowns, 
         if (!direct && ['eligible', 'provisional', 'preparation-required'].includes(status) && expires > Date.now()) {
             status = 'cooldown'; retryAt = expires;
         }
-        entries.push({ ...publicTarget(target), status, ...(code ? { code } : {}), ...(retryAt ? { retryAt } : {}) });
+        entries.push({ ...publicTarget(target), status,
+            ...(status === 'eligible' && target.defersModelSupport ? { modelSupport: 'unverified' } : {}),
+            ...(code ? { code } : {}), ...(retryAt ? { retryAt } : {}) });
     }
     const verified = entries.filter(item => item.status === 'eligible').map(item => item.id);
     const provisional = entries.filter(item => ['provisional', 'preparation-required'].includes(item.status)).map(item => item.id);
@@ -50,6 +53,14 @@ export function localChoice(policy, verified, facts) {
     }
     const id = policy.priority?.find(id => verified.includes(id));
     return id ? { id, method: 'priority' } : undefined;
+}
+
+// Catalog filtering can remove OpenRouter candidates only. A rule or priority
+// that already picks another provider therefore survives every catalog outcome.
+export function catalogCanChangeChoice(registry, policy, report) {
+    if (report.provisional.length || policy.policy === 'decision-assisted' && policy.selector?.when === 'multiple') return true;
+    const choice = localChoice(policy, report.verified, report.facts);
+    return !choice || !!registry.get(choice.id).catalogSource;
 }
 
 export function selectorReadiness(policy, registry) {
@@ -78,16 +89,20 @@ export function noEligible(report) {
             ...(cooldown.length ? { retryAfterMs: Math.max(0, Math.min(...cooldown.map(item => item.retryAt)) - Date.now()) } : {}) });
 }
 
-export function inspection(registry, policy, request, operation, call, cooldowns, needsPrepare, requestedRoute, canClarify) {
+export function inspection(registry, policy, request, operation, call, cooldowns, needsPrepare, requestedRoute, canClarify, catalog) {
     const direct = requestedRoute === 'auto' ? undefined : requestedRoute;
     const report = eligible(registry, policy, request, operation, call, cooldowns, { direct, prepared: !needsPrepare });
-    const requiresSelector = !direct && policy.policy === 'decision-assisted' && policy.selector?.when === 'multiple' && report.verified.length > 1;
-    const choice = report.provisional.length || requiresSelector ? undefined : direct && report.verified.length ? { id: direct, method: 'direct' }
-        : !direct ? localChoice(policy, report.verified, report.facts) : undefined;
+    const discoveryMatters = !direct && catalog && catalogCanChangeChoice(registry, policy, report);
+    if (!direct) catalog?.apply(report, request);
+    const preferred = preferredCandidates(report);
+    const unresolved = report.provisional.length > 0 || discoveryMatters && report.refreshDue;
+    const requiresSelector = !direct && policy.policy === 'decision-assisted' && policy.selector?.when === 'multiple' && preferred.length > 1;
+    const choice = unresolved || requiresSelector ? undefined : direct && preferred.length ? { id: direct, method: 'direct' }
+        : !direct ? localChoice(policy, preferred, report.facts) : undefined;
     const prerequisite = direct ? undefined : selectorReadiness(policy, registry);
     return freezeJson({ operation, requestedRoute, validationScope: needsPrepare || report.provisional.length ? 'structure' : 'provider',
         requiresPreparation: needsPrepare, routes: report.entries, eligible: report.verified, provisional: report.provisional,
-        outcome: report.provisional.length ? 'unresolved' : report.verified.length === 0 ? 'impossible' : choice ? 'selected' : 'ambiguous',
+        outcome: unresolved ? 'unresolved' : report.verified.length === 0 ? 'impossible' : choice ? 'selected' : 'ambiguous',
         ...(choice ? { selectedRoute: choice.id, method: choice.method } : {}),
         ...(prerequisite ? { selector: prerequisite, missingUnattendedPrerequisite: policy.policy === 'decision-assisted' && !prerequisite.ready,
             clarificationAvailable: canClarify } : {}) });

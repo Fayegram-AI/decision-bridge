@@ -1,6 +1,8 @@
 // SDK arrays are completely prepared and preflighted before any router model call.
 import { optionsObject } from '../options.mjs';
+import { batchRows } from '../batch.mjs';
 import { cloneJson } from '../validation.mjs';
+import { MAX_JSON_NODES } from '../json-limits.mjs';
 import { requireCondition as check, publicError } from '../errors.mjs';
 import { routerInternals } from './router.mjs';
 import { clarificationGate } from './budget.mjs';
@@ -10,13 +12,14 @@ export async function routedBatch(router, inputs, options, operation) {
         ['concurrency', 'stopOnError', 'route', 'candidates', 'labels', 'routingDescription', 'onAmbiguity', 'clarify', 'signal', 'timeoutMs'], 'Routed batch options');
     const runtime = routerInternals.get(router);
     check(runtime?.operation === operation, 'A matching router is required.', 'CONFIGURATION_ERROR');
-    check(Array.isArray(inputs) && inputs.length <= 10000, 'inputs must be an array of at most 10000 requests.');
     check(Number.isSafeInteger(concurrency) && concurrency > 0 && concurrency <= 64, 'Invalid batch concurrency.', 'CONFIGURATION_ERROR');
     check(typeof stopOnError === 'boolean', 'stopOnError must be boolean.', 'CONFIGURATION_ERROR');
     // Snapshot shared constraints before the first row can yield to preparation.
-    const call = runtime.callOptions(routingCall);
-    const requests = cloneJson(inputs, 'batch requests');
     const startedAt = performance.now();
+    const call = runtime.callOptions(routingCall);
+    // Each row owns its full request depth and node budget.
+    const nodeLimit = operation === 'decision' ? MAX_JSON_NODES : undefined;
+    const requests = batchRows(inputs).map(row => cloneJson(row, 'batch request', 'VALIDATION_ERROR', nodeLimit));
     const gate = clarificationGate();
     const tickets = [];
     const records = new Array(requests.length);

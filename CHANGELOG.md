@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.10
+
+- Forward Decisions media, questions and Extractions fields and assets for any
+  explicit OpenRouter model ID. OpenRouter determines model support at dispatch.
+- Choose native OpenRouter routes using advertised input types. Automatic routing
+  caches each endpoint's catalog for eight hours by default. Configure or disable
+  discovery with `routes.auto.openRouterCatalog`.
+- List OpenRouter extraction models with `provider.listModels()`. Native Decisions
+  capabilities include `capabilityScope: 'adapter'`.
+- Extract computed numbers, booleans, enums, objects and lists of rows with
+  Clairic and Clairic Flash. Use field constraints, source-only extraction and
+  typed native answer metadata through the SDK, CLI and extraction router.
+- Set clockwise image rotation and validate the four-attachment, 4 MiB per
+  attachment, 8 MiB combined and 16 MiB serialized request limits before dispatch.
+- Validate saved Cloudflare extraction results independently of current dispatch limits.
+- Replay Cloudflare and OpenRouter extraction responses with the same JSON limits as live responses.
+- Use native browser `fetch` with `fetchImpl` and pass plain JSON, abort signals
+  and fetch responses between same-origin windows.
+- Routed batches apply JSON limits to each request. Optional routing call
+  settings set to `undefined` use their defaults.
+- Direct and routed batches validate indexed rows before dispatch. Routing checks
+  cancellation signals during inspection and for empty batches.
+
 ## 0.1.9
 
 - Add Clairic Flash as `clairic-flash` or `@cf/cloudflare/clairic-flash`. Both

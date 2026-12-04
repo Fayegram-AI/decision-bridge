@@ -34,16 +34,48 @@ async function invoke(args, context = {}) {
 }
 
 test('v2 schema/runtime shapes match; semantic references reject before execution', () => {
-    const valid = [config(), config({ policy: 'decision-assisted', selector: { route: 'a', minProbability: 0.7, minMargin: 0.2 } }),
+    const valid = [config(), config({ openRouterCatalog: false }), config({ openRouterCatalog: { ttlMs: 7200000 } }),
+        config({ policy: 'decision-assisted', selector: { route: 'a', minProbability: 0.7, minMargin: 0.2 } }),
         config({ priority: ['a'], failover: { routes: ['b'], maxAttempts: 2 }, cooldown: { durationMs: 200 } }),
         { schemaVersion: 2, routes: { off: { enabled: false, config: { provider: 'custom-decision' } } } }];
     const invalid = [config({ policy: 'invalid' }), config({ candidates: ['auto'] }), config({ candidates: ['a', 'a'] }),
+        ...[null, true, { ttlMs: 0 }, { ttlMs: 1.5 }, { ttlMs: 2147483648 }, { ttl: 5 }].map(openRouterCatalog => config({ openRouterCatalog })),
         config({ selector: { route: 'a' } }), config({ rules: [{ effect: 'prefer', when: { anything: true }, routes: ['a'] }] }),
         config({ policy: 'decision-assisted', selector: { route: 'a', minMargin: -1 } }),
         { ...config(), anything: true }];
     for (const value of valid) { assert(schemaValid(value), JSON.stringify(schemaValid.errors)); assert.doesNotThrow(() => validateConfig(value)); }
     for (const value of invalid) { assert.equal(schemaValid(value), false); assert.throws(() => validateConfig(value), { code: 'CONFIGURATION_ERROR' }); }
     assert.throws(() => validateConfig(config({ candidates: ['unknown'] })), { code: 'CONFIGURATION_ERROR' });
+});
+
+test('CLI extraction validation stays offline and a JSONL batch shares its filtered catalog', async t => {
+    const cwd = await temporaryWorkspace(t);
+    const value = config({ priority: ['a', 'b'], openRouterCatalog: { ttlMs: 7200000 } });
+    for (const id of ['a', 'b']) value.routes[id] = { config: { provider: 'openrouter-extraction', model: 'vendor/' + id } };
+    const input = JSON.stringify({ state: 'Total: 42', fields: { total: { type: 'number' } } });
+    await writeFile(join(cwd, 'config.json'), JSON.stringify(value));
+    await writeFile(join(cwd, 'input.json'), input);
+    await writeFile(join(cwd, 'batch.jsonl'), input + '\n' + input);
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+        if (init.method === 'GET') {
+            calls.push(new URL(url).searchParams.get('endpoints'));
+            return Response.json({ data: [{ id: 'vendor/b', architecture: { input_modalities: ['text'] } }] });
+        }
+        const { model } = JSON.parse(init.body);
+        calls.push(model);
+        return Response.json({ model, answers: { total: { type: 'number', value: 42 } },
+            usage: { input_tokens: 1, output_tokens: 0 } });
+    });
+    const execute = (command, file) => invoke(['extraction', command, file, '--config', 'config.json'],
+        { cwd, env: { OPENROUTER_API_KEY: 'fixture' } });
+    const validation = await execute('validate', 'input.json');
+    assert.equal(validation.code, 0, validation.error);
+    assert.equal(JSON.parse(validation.output).outcome, 'unresolved');
+    assert.deepEqual(calls, []);
+    const batch = await execute('batch', 'batch.jsonl');
+    assert.equal(batch.code, 0, batch.error);
+    assert.deepEqual(calls, ['/api/alpha/extractions', 'vendor/b', 'vendor/b']);
 });
 
 test('inspect/validate never import custom modules or require credentials, and report provisional validation', async t => {

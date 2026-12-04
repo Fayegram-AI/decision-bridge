@@ -28,7 +28,17 @@ const CLOUDFLARE_CAPABILITIES = freezeJson({
     labeledScores: true, safetyIdentifier: false, maxImages: null, maxChoiceOptions: null, maxScoreLevels: null,
 });
 
+// These flags describe the OpenRouter wire encoder. Model admission happens upstream.
+const OPENROUTER_CAPABILITIES = freezeJson({
+    capabilityScope: 'adapter',
+    ...LEGACY_CAPABILITIES, orderedInput: true, images: true, remoteImages: true, boxes: true,
+    typedChoices: true, labeledScores: true, audio: true, remoteAudio: true, videos: true, remoteVideos: true,
+    documents: true, remoteDocuments: true, documentMimeTypes: ['*/*'],
+    maxImages: null, maxAudioClips: null, maxVideos: null, maxDocuments: null, maxChoiceOptions: null, maxScoreLevels: null,
+});
+
 export function builtInCapabilities(type, model, options = {}) {
+    if (type === 'openrouter-decisions') return OPENROUTER_CAPABILITIES;
     if (type === 'custom-generative' && options.preset === 'anthropic') anthropicResponseFormat(model, options.responseFormat);
     if (type === 'gemini-decisions') return freezeJson({ ...LEGACY_CAPABILITIES, ...geminiCapabilities(model) });
     if (type === 'jev') return freezeJson({ ...LEGACY_CAPABILITIES,
@@ -60,7 +70,8 @@ export function providerCapabilities(provider, model) {
         catch { /* Non-Promise profiles are rejected by JSON validation below. */ }
     }
     const profile = cloneJson(supplied, 'capabilities', 'CONFIGURATION_ERROR');
-    check(isRecord(profile) && Object.keys(profile).every(key => Object.hasOwn(LEGACY_CAPABILITIES, key)),
+    check(isRecord(profile) && Object.keys(profile).every(key => Object.hasOwn(LEGACY_CAPABILITIES, key) ||
+        key === 'capabilityScope' && profile.capabilityScope === 'adapter'),
         'Invalid capability profile.', 'CONFIGURATION_ERROR');
     const result = { ...LEGACY_CAPABILITIES, ...profile };
     documentMimeTypes(result.documentMimeTypes);

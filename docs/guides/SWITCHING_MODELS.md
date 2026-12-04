@@ -79,7 +79,7 @@ example and provide that backend's credential in `.env`:
 | `jev` | `TYPESAFE_API_KEY` | Defaults to `jev-latest`; an explicit model overrides it |
 | `openai-decisions` | `OPENAI_API_KEY` | Defaults to `default`; also accepts `luna` and explicit `gpt-6-luna` |
 | `cloudflare-decisions` | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for REST | Defaults to `clef`; also supports `clef-flash` and `clef-omni` |
-| `openrouter-decisions` | `OPENROUTER_API_KEY` | Explicit native model ID; see [supported profiles](OPENROUTER_NATIVE.md#common-media-and-capability-profiles) |
+| `openrouter-decisions` | `OPENROUTER_API_KEY` | Explicit native model ID; see [OpenRouter request format](OPENROUTER_NATIVE.md#common-media-and-capability-profiles) |
 
 Custom generative presets use `createGenerativeProvider` instead. Their types are
 `openai-compatible` (`OPENAI_API_KEY` at the default OpenAI origin), `openrouter`

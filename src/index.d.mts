@@ -186,11 +186,14 @@ export interface Provider {
 }
 export interface DecisionProvider extends Provider { readonly kind: 'decision'; }
 export interface Capabilities {
+    /** When present, flags describe the request encoder. Model support is checked upstream. */
+    readonly capabilityScope?: 'adapter';
     readonly maxJsonNodes?: number;
     readonly imageResolutions?: readonly DecisionImageResolution[];
     readonly videoResolutions?: readonly DecisionVideoResolution[];
     readonly documents?: boolean; readonly remoteAudio?: boolean; readonly remoteVideos?: boolean; readonly remoteDocuments?: boolean;
     /** Accepted inline document MIME types; omitted custom profiles default to PDF. */
+    /** The wildcard MIME range accepts any inline document format. */
     readonly documentMimeTypes?: readonly string[];
     readonly maxDocuments?: number | null;
     readonly questionContentTypes?: readonly ('text' | 'image' | 'json')[];

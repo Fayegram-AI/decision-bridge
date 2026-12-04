@@ -3,9 +3,16 @@ import { requireCondition as check } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord } from '../validation.mjs';
 
 export function extractionResult(input, request, { provider, requestedModel, validateResponse }) {
-    const saved = cloneJson(input, 'extraction result', 'INVALID_RESPONSE');
     const valid = (condition, message) => check(condition, message, 'INVALID_RESPONSE');
-    valid(isRecord(saved) && isRecord(saved.meta), 'Invalid extraction result envelope.');
+    valid(isRecord(input), 'Invalid extraction result envelope.');
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const body = Object.hasOwn(descriptors, 'extraction') && descriptors.extraction;
+    valid(body?.enumerable && Object.hasOwn(body, 'value'), 'Invalid extraction result envelope.');
+    // The native response has its own JSON budget, as it does during live extraction.
+    // Keep its position in the envelope and validate other descriptors without invoking accessors.
+    descriptors.extraction = { value: null, enumerable: true };
+    const saved = cloneJson(Object.create(null, descriptors), 'extraction result', 'INVALID_RESPONSE');
+    valid(isRecord(saved.meta), 'Invalid extraction result envelope.');
     const meta = saved.meta;
     valid(meta.provider === provider && meta.resolvedModel === request.model && meta.requestedModel === requestedModel,
         'Extraction result provenance does not match the request.');
@@ -13,7 +20,7 @@ export function extractionResult(input, request, { provider, requestedModel, val
         'Invalid extraction transport metadata.');
     for (const key of ['requestId', 'gatewayLogId', 'responseId', 'upstreamProvider']) valid(meta[key] === undefined || typeof meta[key] === 'string',
         'Invalid extraction transport identity.');
-    saved.extraction = validateResponse(saved.extraction, request);
+    saved.extraction = validateResponse(body.value, request);
     return freezeJson(saved);
 }
 

@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs';
 import { npmCommand } from './toolchain.mjs';
 import { isLocalOnlyPath } from './layout.mjs';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { decisionsScenario, cloudflareScenario } from './package/native-scenarios.mjs';
@@ -90,7 +90,17 @@ console.log('Installed SDK imports and evaluates a local test fixture.');\n`;
     writeFileSync(join(consumer, file), source);
     console.log(run(process.execPath, [file], consumer).trim());
   }
-  writeFileSync(join(consumer, 'types.mts'), consumerTypes(name) + expansionTypes(name) + routingTypes(name) + decisionsContentTypes(name) + anthropicTypes(name) + providerRefreshTypes(name) + geminiTypes(name));
+  // Type-check the exact value keys of each installed ESM entry against its public declaration.
+  const exportChecks = [];
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
+  for (const [subpath, entry] of Object.entries(manifest.exports)) {
+    if (!entry.import) continue;
+    const specifier = name + subpath.slice(1);
+    const values = await import(pathToFileURL(join(installed, entry.import)).href);
+    const keys = Object.fromEntries(Object.keys(values).map(key => [key, true]));
+    exportChecks.push(`(${JSON.stringify(keys)} satisfies Record<keyof typeof import(${JSON.stringify(specifier)}), true>);`);
+  }
+  writeFileSync(join(consumer, 'types.mts'), consumerTypes(name) + expansionTypes(name) + routingTypes(name) + decisionsContentTypes(name) + anthropicTypes(name) + providerRefreshTypes(name) + geminiTypes(name) + exportChecks.join('\n'));
   writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext',
       lib: ['ES2022', 'DOM'], strict: true, noEmit: true, skipLibCheck: false }, files: ['types.mts'],
