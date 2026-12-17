@@ -6,7 +6,7 @@ import { CLOUDFLARE_REQUEST_LIMIT } from '../src/providers/cloudflare-profile.mj
 import { fixture, image, native } from './cloudflare-fixtures.mjs';
 
 test('structural question checks remain while service counts are forwarded', async () => {
-    const { bridge, requests } = fixture();
+    const { bridge, requests } = fixture({ model: 'clef' });
     const many = Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['q' + i, noul('True?')]));
     await bridge.evaluate({ state: '', questions: many });
     await bridge.evaluate({ state: '', questions: { q: choice('Pick.', Array.from({ length: 256 }, (_, i) => ({ value: String(i) }))) } });
@@ -85,7 +85,7 @@ test('complete serialized request and binding envelope overhead enforce the byte
     assert.throws(() => preflightCommonCloudflareDecision({ ...native, state: 'é'.repeat(200) }, { maxRequestBytes: 400 }),
         { code: 'REQUEST_TOO_LARGE' });
     // A larger configured ceiling never raises the older models' 13 MiB wire limit.
-    assert.throws(() => preflightCloudflareDecision({ ...native, state: 'x'.repeat(CLOUDFLARE_REQUEST_LIMIT) },
+    assert.throws(() => preflightCloudflareDecision({ ...native, model: 'clef', state: 'x'.repeat(CLOUDFLARE_REQUEST_LIMIT) },
         { maxRequestBytes: CLOUDFLARE_REQUEST_LIMIT + 1 }), { code: 'REQUEST_TOO_LARGE' });
 });
 

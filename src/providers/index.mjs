@@ -1,6 +1,6 @@
+import { inferType } from '../model-selection.mjs';
 import { isRecord } from '../validation.mjs';
-import { requireCondition as check } from '../errors.mjs';
-import { DecisionError } from '../errors.mjs';
+import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { JevProvider } from './jev.mjs';
 import { OpenAIDecisionsProvider } from './openai-decisions.mjs';
 import { CloudflareDecisionsProvider } from './cloudflare-decisions.mjs';
@@ -15,10 +15,8 @@ export function createProvider(configuration) {
   check(Object.getOwnPropertySymbols(configuration).length === 0 &&
     Object.values(Object.getOwnPropertyDescriptors(configuration)).every(d => d.enumerable && 'value' in d),
   'Provider configuration must not contain accessors or symbol keys.', 'CONFIGURATION_ERROR');
-    // Require an own data property before reading the selector or provider options.
-    check(Object.hasOwn(configuration, 'type') && typeof configuration.type === 'string' && configuration.type.trim().length > 0,
-        'Provider type must be explicitly configured.', 'CONFIGURATION_ERROR');
-    const { type, ...options } = configuration;
+  const { type: supplied, ...options } = Object.assign(Object.create(null), configuration);
+  const type = supplied === undefined ? inferType(Object.getOwnPropertyDescriptor(options, 'model')?.value, 'decision') : supplied;
   switch (type) {
     case 'jev': return new JevProvider(options);
     case 'openai-decisions': return new OpenAIDecisionsProvider(options);

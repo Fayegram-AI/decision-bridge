@@ -64,7 +64,8 @@ export function matches(when, facts) {
 }
 
 export function selectorRequest(request, operation, candidates, policy, call) {
-    const choices = candidates.map((target, i) => ({ choice: `r${i}`, route: target.id, description: target.description }));
+    const choices = candidates.map((target, i) => ({ choice: `r${i}`, route: target.id, description: target.description,
+        ...(target.resolvedModel ? { model: target.resolvedModel } : {}) }));
     const context = { task: taskContext(request, operation, call.routingDescription), candidates: choices,
         preferences: { rules: (policy.rules ?? []).filter(rule => rule.effect === 'prefer'), priority: policy.priority ?? [] },
         labels: call.labels ?? [] };
@@ -79,5 +80,6 @@ export function selectorRequest(request, operation, candidates, policy, call) {
 
 export function publicTarget(target) {
     return cloneJson({ id: target.id, operation: target.operation, kind: target.kind, description: target.description,
+        ...(target.resolvedModel === undefined ? {} : { resolvedModel: target.resolvedModel, modelOrigin: target.modelOrigin }),
         ...(target.model === undefined ? {} : { model: target.model }) });
 }

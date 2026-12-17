@@ -1,15 +1,17 @@
 # Jev images, boxes, and long context
 
 Jev uses TypeSafe's native `POST /v1/systemone` endpoint. The SDK defaults to
-`jev-latest`, the stable Jev 1.14 alias; `jev-preview` and explicit version IDs
-such as `jev-1.14.0` are also accepted.
+`jev-latest`, TypeSafe's stable alias. It also accepts `jev-preview` and
+available IDs such as `jev-1.16.0` and `jev-1.14.0`.
 
 ## Model selection
 
-Use `jev-latest` to follow TypeSafe's stable alias, or set `model: 'jev-1.14.0'`
-to pin that version. An individual request's `model` overrides the provider's
-configured default. The returned `model` records the service-reported identity
-independently of `meta.requestedModel`.
+Use `jev-latest` to follow TypeSafe's stable alias. Set `model: 'jev-1.16.0'`
+to pin that version. Leave the provider unbound for per-request selection.
+The returned `model` records the service-reported identity independently of
+`meta.requestedModel`. An alias may resolve to a versioned ID. If you request
+a pinned version and Jev reports a different pinned version, the SDK rejects
+the response with `INVALID_RESPONSE`.
 
 `listModels()` returns the account's catalog, which may contain aliases, pinned
 versions or both. It may omit versioned IDs. The SDK does not maintain a static
@@ -46,15 +48,15 @@ console.log(result.answers.present.noul, result.answers.mug.box);
 ```
 
 `dangerZone.images` sends `TypeSafe-Danger-Zone-Images: true` and enables common
-image input and boxes. It works with Jev 1.13 and 1.14 for images. Boxes require
+image input and boxes. Jev 1.13, 1.14 and 1.16 accept images. Boxes require
 `jev-latest`, `jev-preview`, or a pinned Jev version of 1.14.0 or newer.
 Account access and hosted model availability are checked by the service.
 
 `dangerZone.longContext` sends `TypeSafe-Danger-Zone-Long-Context: true`. TypeSafe
 documents 262k tokens for both the per-request and per-question contexts with
 this header, compared with default limits of 64k and 32k respectively. This
-option works on Jev 1.13 and 1.14. It does not change the byte budget or estimate
-token counts. Longer contexts are slower and less accurate.
+option works on Jev 1.13, 1.14 and 1.16. The client byte budget still applies.
+Evaluate latency and accuracy on representative long inputs.
 
 Ordered common input becomes a state array in the same order. Text stays text;
 each image becomes an asset reference. The SDK chooses references that do not

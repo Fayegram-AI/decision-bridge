@@ -1,7 +1,6 @@
 {
     "schemaVersion": 1,
     "provider": "cloudflare-decisions",
-    "model": "clef",
     "timeoutMs": 30000,
     "maxRetries": 0
 }

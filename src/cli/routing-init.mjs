@@ -1,17 +1,25 @@
 // Routing templates use the same exclusive creation and rollback policy as v1 init.
 import { mkdir, readFile, writeFile, lstat, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { DecisionError } from '../errors.mjs';
+import { requireCondition as check, DecisionError } from '../errors.mjs';
 import { validateRoutingConfig } from './routing-config.mjs';
 import { KEY_ENVS, credentialTemplate, ACCOUNT_ENV_TEMPLATE } from './credentials.mjs';
 
-export async function initializeRouting(directory, input, extracting, moduleBase) {
-    const config = validateRoutingConfig(input.schemaVersion === 2 ? input : {
-        schemaVersion: 2, defaultRoute: 'auto', routes: {
+export async function initializeRouting(directory, input, extracting, moduleBase, routeId) {
+    const { model, fallbackModel, allowModelFallback, ...connection } = input;
+    const config = validateRoutingConfig(input.schemaVersion === 2 ? { ...input, ...(routeId === undefined ? {} : { defaultRoute: routeId }) } : {
+        schemaVersion: 2, defaultRoute: 'auto', ...(allowModelFallback === undefined ? {} : { allowModelFallback }), routes: {
             auto: { policy: 'deterministic', candidates: ['primary'] },
-            primary: { operation: extracting ? 'extraction' : 'decision', config: input },
+            primary: { operation: extracting ? 'extraction' : 'decision', config: connection,
+                ...(connection.provider === 'custom-generative' ? { allowGenerative: true } : {}),
+                ...(model === undefined ? {} : { model }), ...(fallbackModel === undefined ? {} : { fallbackModel }) },
         },
     });
+    if (routeId && routeId !== 'auto') {
+        const selected = config.routes[routeId];
+        check(selected.enabled !== false && selected.config.provider.endsWith('-extraction') === extracting,
+            'The selected default route must be enabled and support the command operation.', 'CONFIGURATION_ERROR');
+    }
     config.$schema = './decision.config.schema.json';
     const keys = new Set();
     let cloudflare = false;

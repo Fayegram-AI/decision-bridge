@@ -21,6 +21,8 @@ checks and optional service checks.
 | Native confidence interpretation | https://docs.typesafe.ai/confidence |
 | Gemini Decisions requests, media, questions and responses | https://aistudio.google.com/docs/decisions-api |
 | Gemini Decision 1 model and limits | https://aistudio.google.com/docs/models/gemini-decision-1 |
+| Gemini Decision 2 and generation differences | https://aistudio.google.com/docs/decisions-api |
+| PDF processing | https://aistudio.google.com/docs/document-processing |
 | Gemini model metadata | https://aistudio.google.com/api-reference/models/get-model.md |
 | OpenAI structured output modes | https://platform.openai.com/docs/guides/structured-outputs |
 | OpenAI native Decisions guide | https://developers.openai.com/api/docs/guides/decisions |
@@ -37,6 +39,7 @@ checks and optional service checks.
 
 ## Cloudflare decision inference
 
+- [Clef 2](https://developers.cloudflare.com/workers-ai/models/clef-2/) and the [input schema](https://developers.cloudflare.com/workers-ai/models/clef-2/schema-input.json)
 - [Clef](https://developers.cloudflare.com/workers-ai/models/clef/) and [Clef-flash](https://developers.cloudflare.com/workers-ai/models/clef-flash/)
 - [Clef-omni](https://developers.cloudflare.com/workers-ai/models/clef-omni/) and its [input](https://developers.cloudflare.com/workers-ai/models/clef-omni/schema-input.json) / [output](https://developers.cloudflare.com/workers-ai/models/clef-omni/schema-output.json) schemas
 - [Clef serving, pricing, and multimodal announcement](https://blog.cloudflare.com/clef-faster-cheaper-multimodal/)
@@ -57,12 +60,6 @@ checks and optional service checks.
 - [Clairic](https://developers.cloudflare.com/workers-ai/models/clairic/#parameters) and [Clairic Flash](https://developers.cloudflare.com/workers-ai/models/clairic-flash/#parameters) model schemas
 - [Cloudflare's Clairic announcement](https://blog.cloudflare.com/open-clairic/) documents PDF input and the rendered page limit
 - [Clairic request schema](https://developers.cloudflare.com/workers-ai/models/clairic/schema-input.json) and [response schema](https://developers.cloudflare.com/workers-ai/models/clairic/schema-output.json) for field constraints, media limits and native answer metadata
-
-## Package and repository release
-
-- [Scoped public npm packages](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/)
-- [npm staged publishing](https://docs.npmjs.com/staged-publishing/) and [stage commands](https://docs.npmjs.com/cli/v12/commands/npm-stage/)
-- [GitHub private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
 
 ## Native OpenRouter and Anthropic thread contracts
 

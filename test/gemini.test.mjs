@@ -19,21 +19,21 @@ test('Gemini factory, first-party endpoint, discovery and native identity', asyn
         calls.push({ url, init });
         assert.equal(init.headers['x-goog-api-key'], 'fixture');
         assert.equal(init.headers.authorization, undefined);
-        return Response.json(init.method === 'GET' ? { name: 'models/gemini-decision-1', displayName: 'Decision' }
+        return Response.json(init.method === 'GET' ? { name: 'models/' + url.split('/').at(-1), displayName: 'Decision' }
             : { ...geminiResponse(JSON.parse(init.body)), extra: 'native metadata' });
     } });
     const result = await backend.createDecision(nativeRequest);
     assert.equal(calls[0].url, 'https://generativelanguage.googleapis.com/v1beta/decisions');
     assert.equal(result.decision.extra, 'native metadata');
-    assert.equal(result.meta.requestedModel, 'gemini-decision-1');
+    assert.equal(result.meta.requestedModel, 'gemini-decision-2');
     assert.equal(result.decision.model, undefined);
     assert(Object.isFrozen(result.decision));
     assert.equal((await backend.listModels()).models[0].resourceName, 'models/gemini-decision-1');
     assert.equal(calls[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-decision-1');
     await assert.rejects(provider({ fetchImpl: async () => Response.json({ name: 'wrong' }) }).listModels(), { code: 'INVALID_RESPONSE' });
     assert.equal(backend.getCapabilities('other-model').supported, false);
-    assert.throws(() => provider({ model: 'other-model' }), { code: 'UNSUPPORTED_CAPABILITY' });
-    assert.throws(() => provider({ model: null }), { code: 'VALIDATION_ERROR' });
+    assert.throws(() => provider({ model: 'other-model' }), { code: 'CONFIGURATION_ERROR' });
+    assert.throws(() => provider({ model: null }), { code: 'CONFIGURATION_ERROR' });
     await assert.rejects(backend.createDecision({ ...nativeRequest, model: null }), { code: 'VALIDATION_ERROR' });
 });
 
@@ -48,9 +48,9 @@ test('Gemini environment aliases prefer the SDK-scoped key without custom-origin
     });
     delete process.env[name];
     process.env[scoped] = 'preferred-fixture';
-    assert.equal(new GeminiDecisionsProvider().defaultModel, 'gemini-decision-1');
+    assert.equal(new GeminiDecisionsProvider().defaultModel, 'gemini-decision-2');
     process.env[name] = 'environment-fixture';
-    assert.equal(new GeminiDecisionsProvider().defaultModel, 'gemini-decision-1');
+    assert.equal(new GeminiDecisionsProvider().defaultModel, 'gemini-decision-2');
     let calls = 0;
     const backend = new GeminiDecisionsProvider({ fetchImpl: async (_url, init) => {
         calls++;
@@ -60,7 +60,7 @@ test('Gemini environment aliases prefer the SDK-scoped key without custom-origin
     await backend.createDecision(nativeRequest);
     assert.equal(calls, 1);
     assert.throws(() => new GeminiDecisionsProvider({ baseURL: 'https://proxy.example' }), { code: 'CONFIGURATION_ERROR' });
-    assert.equal(new GeminiDecisionsProvider({ baseURL: 'http://127.0.0.1', apiKey: 'explicit' }).defaultModel, 'gemini-decision-1');
+    assert.equal(new GeminiDecisionsProvider({ baseURL: 'http://127.0.0.1', apiKey: 'explicit' }).defaultModel, 'gemini-decision-2');
     assert.throws(() => provider({ maxRequestBytes: 167772161 }), { code: 'CONFIGURATION_ERROR' });
 });
 
@@ -160,7 +160,7 @@ test('native media shapes, resolutions, criteria and structural limits', () => {
         { type: 'video', data: 'YQ==', mime_type: 'video/mp4', resolution: 'medium' },
         { type: 'document', uri: 'https://generativelanguage.googleapis.com/v1beta/files/one', mime_type: 'application/pdf' },
     ];
-    for (const input of accepted) assert.equal(prepareGeminiDecision({ ...nativeRequest, input }).model, 'gemini-decision-1');
+    for (const input of accepted) assert.equal(prepareGeminiDecision({ ...nativeRequest, input }).model, 'gemini-decision-2');
     assert(prepareGeminiDecision({ input: 'x', questions: {
         a: { type: 'noul', instructions: { type: 'text', text: 'Check' }, criteria: { false_description: '' } },
         b: { type: 'choice', instructions: [{ type: 'text', text: 'Check' }], criteria: { 'Option A': '', '😀': 'B' } },
@@ -172,7 +172,6 @@ test('native media shapes, resolutions, criteria and structural limits', () => {
         { ...nativeRequest, input: { type: 'audio', data: 'YQ==', uri: 'https://example.com/a', mime_type: 'audio/wav' } },
         { ...nativeRequest, input: { type: 'audio', data: 'YQ==', mime_type: 'audio/unknown' } },
         { ...nativeRequest, input: { type: 'audio', data: 'YQ==', mime_type: 'audio/wav', resolution: 'low' } },
-        { ...nativeRequest, input: { type: 'video', uri: 'https://youtu.be/id', mime_type: 'video/mp4' } },
         { ...nativeRequest, input: { type: 'document', uri: 'gs://bucket/file', mime_type: 'application/pdf' } },
         { ...nativeRequest, questions: { 'bad key': nativeRequest.questions.yes } },
         { ...nativeRequest, questions: { q: { type: 'choice', instructions: 'Select', criteria: { ' bad': '', ok: '' } } } },
@@ -214,7 +213,7 @@ test('native Unicode option IDs fail preflight without restricting common values
 });
 
 test('native answer validation preserves data while rejecting mismatches and blocked feedback', () => {
-    const request = prepareGeminiDecision({ input: 'x', questions: {
+    const request = prepareGeminiDecision({ model: 'gemini-decision-1', input: 'x', questions: {
         yes: { type: 'noul', instructions: 'Check' },
         pick: { type: 'choice', instructions: 'Select', criteria: { a: '', b: '' } },
         rate: { type: 'score', instructions: 'Rate', criteria: ['low', 'high'] },
@@ -294,4 +293,94 @@ test('provider errors, secret-safe refusals, response metadata and cancellation'
     await assert.rejects(provider().createDecision(nativeRequest, { signal }), { code: 'ABORTED' });
     await assert.rejects(provider({ fetchImpl: async () => Response.json({ answers: {}, usage }) }).createDecision(nativeRequest),
         { code: 'INVALID_RESPONSE' });
+});
+
+test('Gemini discovery tolerates a single unavailable model and reports all other failures', async () => {
+    const discovery = (first, second) => provider({ fetchImpl: async url => url.endsWith('1')
+        ? Response.json({}, { status: first }) : Response.json({ name: 'models/gemini-decision-2' }, { status: second }) }).listModels();
+    for (const status of [403, 404]) {
+        assert.deepEqual((await discovery(status, 200)).models.map(m => m.name), ['gemini-decision-2']);
+        await assert.rejects(discovery(status, 404), { status });
+    }
+    for (const status of [401, 429, 503]) await assert.rejects(discovery(status, 200), { status });
+});
+
+test('Gemini selects per-request confidence rules without changing the default or trusting response metadata', async () => {
+    const model = 'gemini-decision-2';
+    const backend = provider({ fetchImpl: async (_, init) => {
+        const body = JSON.parse(init.body);
+        const data = geminiResponse(body);
+        for (const answer of Object.values(data.answers)) {
+            if (answer.type === 'noul') Object.assign(answer, { noul: 1, confidence: 1 });
+            if (answer.type === 'score') answer.confidence = 0.62;
+        }
+        return Response.json({ ...data, model });
+    } });
+    const questions = { yes: nativeRequest.questions.yes, rank: { type: 'score', instructions: 'Rate', criteria: ['low', 'high'] } };
+    const [native, common] = await Promise.all([
+        backend.createDecision({ ...nativeRequest, questions, model }),
+        createBridge({ provider: backend }).evaluate({ state: 'x', questions, model: ' ' + model + ' ' }),
+    ]);
+    assert.equal(native.meta.requestedModel, model);
+    assert.equal(common.model, model);
+    assert.equal(common.answers.rank.confidence, 0.62);
+    assert.equal(common.answers.yes.noul, 1);
+    await assert.rejects(backend.createDecision({ ...nativeRequest, model: 'gemini-decision-1' }), { code: 'INVALID_RESPONSE' });
+    await assert.rejects(backend.createDecision({ input: 'x', model: 'gemini-decision-1', questions: { rank: questions.rank } }), { code: 'INVALID_RESPONSE' });
+    assert.equal(provider({ model }).defaultModel, model);
+});
+
+test('Decision 2 accepts boundary probabilities and retains confidence and distribution checks', () => {
+    const request = { ...nativeRequest, model: 'gemini-decision-2' };
+    for (const noul of [0, 0.002, 0.998, 1]) {
+        const answers = { yes: { type: 'noul', noul, confidence: Math.max(noul, 1 - noul) } };
+        assert.equal(validateGeminiDecision({ usage, answers }, request).answers.yes.noul, noul);
+        assert.throws(() => validateGeminiDecision({ usage, answers }, { ...nativeRequest, model: 'gemini-decision-1' }),
+            { code: 'INVALID_RESPONSE' });
+    }
+    const rubric = { ...request, questions: { rating: { type: 'score', criteria: ['low', 'medium', 'high'] } } };
+    for (const change of [{ confidence: -0.01 }, { confidence: 1.1 }, { score: 1.9 }, { legend: {} },
+        { probabilities: { 0: 0.25, 1: 0.25, 2: 0.25 } }]) {
+        const data = geminiResponse(rubric);
+        Object.assign(data.answers.rating, change);
+        assert.throws(() => validateGeminiDecision(data, rubric), { code: 'INVALID_RESPONSE' });
+    }
+});
+
+test('fatal discovery failure cancels the other lookup without aborting the caller', async () => {
+    const caller = new AbortController();
+    let sibling;
+    const backend = provider({ fetchImpl: async (url, init) => {
+        if (url.endsWith('1')) return Response.json({}, { status: 401 });
+        sibling = init.signal;
+        return new Promise(resolve => sibling.addEventListener('abort', () => resolve(Response.json({})), { once: true }));
+    } });
+    await assert.rejects(backend.listModels({ signal: caller.signal }), { status: 401 });
+    assert.equal(sibling.aborted, true);
+    assert.equal(caller.signal.aborted, false);
+    caller.abort();
+    await assert.rejects(backend.listModels({ signal: caller.signal }), { code: 'ABORTED' });
+    await assert.rejects(backend.listModels({ signal: {} }), { code: 'CONFIGURATION_ERROR' });
+});
+
+test('Gemini preserves both inclusive probability boundaries and rejects larger discrepancies', async () => {
+    const questions = { pick: choice('Pick', { a: 'A', b: 'B', c: 'C' }) };
+    for (const model of ['gemini-decision-1', 'gemini-decision-2']) {
+        function evaluate(numbers, delta = 0.001) {
+            const backend = provider({ model, fetchImpl: async (_, init) => {
+                const data = geminiResponse(JSON.parse(init.body));
+                const [answer] = Object.values(data.answers);
+                answer.confidence = numbers[0] + delta;
+                Object.keys(answer.probabilities).forEach((key, i) => { answer.probabilities[key] = numbers[i]; });
+                return Response.json(data);
+            } });
+            return createBridge({ provider: backend }).evaluate({ state: 'Evidence', questions });
+        }
+        for (const numbers of [[0.5, 0.399, 0.1], [0.334, 0.334, 0.333]]) {
+            const result = await evaluate(numbers);
+            assert.deepEqual(Object.values(result.answers.pick.probabilities), numbers);
+        }
+        await assert.rejects(evaluate([0.5, 0.399, 0.09999]), { code: 'INVALID_RESPONSE' });
+        await assert.rejects(evaluate([0.5, 0.4, 0.1], 0.00101), { code: 'INVALID_RESPONSE' });
+    }
 });

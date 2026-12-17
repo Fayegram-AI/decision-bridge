@@ -1,7 +1,7 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Decision Bridge configuration",
-    "description": "Explicit schemaVersion 1 configuration. Runtime validation checks adapter structure and client resource budgets; service limits remain authoritative upstream.",
+    "description": "A single-provider profile (schemaVersion 1 or omitted) or a routing registry (schemaVersion 2). The CLI also checks provider settings and client resource limits at runtime. Service limits apply separately.",
     "oneOf": [
         {
             "$ref": "#/$defs/providerConfigurations"
@@ -50,12 +50,77 @@
                     "additionalProperties": {
                         "$ref": "#/$defs/routingTarget"
                     }
+                },
+                "allowModelFallback": {
+                    "type": "boolean"
                 }
             },
             "required": [
                 "schemaVersion",
                 "routes"
             ]
+        },
+        {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "$schema": {
+                    "$ref": "#/$defs/text"
+                },
+                "schemaVersion": {
+                    "const": 1
+                },
+                "model": {
+                    "$ref": "#/$defs/text"
+                },
+                "apiKeyEnv": {
+                    "$ref": "#/$defs/keyEnv"
+                },
+                "timeoutMs": {
+                    "$ref": "#/$defs/timeout"
+                },
+                "baseURL": {
+                    "$ref": "#/$defs/text"
+                },
+                "maxRetries": {
+                    "$ref": "#/$defs/retries"
+                },
+                "maxRequestBytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 167772160
+                },
+                "maxResponseBytes": {
+                    "$ref": "#/$defs/bytes"
+                },
+                "dangerZone": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "images": {
+                            "type": "boolean"
+                        },
+                        "longContext": {
+                            "type": "boolean"
+                        }
+                    }
+                },
+                "fallbackModel": {
+                    "$ref": "#/$defs/text"
+                },
+                "allowModelFallback": {
+                    "type": "boolean"
+                },
+                "accountId": {
+                    "$ref": "#/$defs/text"
+                },
+                "rejectIfBusy": {
+                    "$ref": "#/$defs/boolean"
+                },
+                "gateway": {
+                    "$ref": "#/$defs/gateway"
+                }
+            }
         }
     ],
     "$defs": {
@@ -132,7 +197,9 @@
             "type": "object",
             "properties": {
                 "apiKey": false,
-                "api_key": false
+                "api_key": false,
+                "fallbackModel": false,
+                "allowModelFallback": false
             }
         },
         "gateway": {
@@ -454,12 +521,17 @@
                 },
                 "openRouterCatalog": {
                     "oneOf": [
-                        { "const": false },
+                        {
+                            "const": false
+                        },
                         {
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
-                                "ttlMs": { "$ref": "#/$defs/timeout", "default": 28800000 }
+                                "ttlMs": {
+                                    "$ref": "#/$defs/timeout",
+                                    "default": 28800000
+                                }
                             }
                         }
                     ]
@@ -503,7 +575,18 @@
             "additionalProperties": false,
             "properties": {
                 "config": {
-                    "type": "object"
+                    "type": "object",
+                    "properties": {
+                        "model": false,
+                        "fallbackModel": false,
+                        "allowModelFallback": false,
+                        "options": {
+                            "type": "object",
+                            "properties": {
+                                "model": false
+                            }
+                        }
+                    }
                 },
                 "operation": {
                     "enum": [
@@ -532,104 +615,182 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 100
+                },
+                "model": {
+                    "$ref": "#/$defs/text"
+                },
+                "fallbackModel": {
+                    "$ref": "#/$defs/text"
                 }
             },
             "required": [
                 "config"
             ],
-            "allOf": [
-                {
-                    "if": {
-                        "properties": {
-                            "enabled": {
-                                "const": false
+            "if": {
+                "properties": {
+                    "config": {
+                        "type": "object",
+                        "required": [
+                            "provider"
+                        ]
+                    }
+                }
+            },
+            "then": {
+                "allOf": [
+                    {
+                        "if": {
+                            "properties": {
+                                "enabled": {
+                                    "const": false
+                                }
+                            },
+                            "required": [
+                                "enabled"
+                            ]
+                        },
+                        "then": {
+                            "properties": {
+                                "config": {
+                                    "$ref": "#/$defs/routingProviderDisabled"
+                                }
                             }
                         },
-                        "required": [
-                            "enabled"
-                        ]
-                    },
-                    "then": {
-                        "properties": {
-                            "config": {
-                                "$ref": "#/$defs/routingProviderDisabled"
+                        "else": {
+                            "properties": {
+                                "config": {
+                                    "$ref": "#/$defs/routingProvider"
+                                }
                             }
                         }
                     },
-                    "else": {
-                        "properties": {
-                            "config": {
-                                "$ref": "#/$defs/routingProvider"
+                    {
+                        "if": {
+                            "properties": {
+                                "config": {
+                                    "properties": {
+                                        "provider": {
+                                            "const": "custom-generative"
+                                        }
+                                    },
+                                    "required": [
+                                        "provider"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "config"
+                            ]
+                        },
+                        "then": {
+                            "properties": {
+                                "allowGenerative": {
+                                    "const": true
+                                }
+                            },
+                            "required": [
+                                "allowGenerative"
+                            ]
+                        }
+                    },
+                    {
+                        "if": {
+                            "properties": {
+                                "config": {
+                                    "properties": {
+                                        "provider": {
+                                            "enum": [
+                                                "cloudflare-extraction",
+                                                "openrouter-extraction"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "provider"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "config"
+                            ]
+                        },
+                        "then": {
+                            "properties": {
+                                "operation": {
+                                    "const": "extraction"
+                                }
+                            }
+                        },
+                        "else": {
+                            "properties": {
+                                "operation": {
+                                    "const": "decision"
+                                }
                             }
                         }
                     }
-                },
-                {
-                    "if": {
+                ]
+            },
+            "else": {
+                "required": [
+                    "model"
+                ],
+                "properties": {
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": false,
                         "properties": {
-                            "config": {
+                            "$schema": {
+                                "$ref": "#/$defs/text"
+                            },
+                            "schemaVersion": {
+                                "const": 1
+                            },
+                            "apiKeyEnv": {
+                                "$ref": "#/$defs/keyEnv"
+                            },
+                            "timeoutMs": {
+                                "$ref": "#/$defs/timeout"
+                            },
+                            "baseURL": {
+                                "$ref": "#/$defs/text"
+                            },
+                            "maxRetries": {
+                                "$ref": "#/$defs/retries"
+                            },
+                            "maxRequestBytes": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 167772160
+                            },
+                            "maxResponseBytes": {
+                                "$ref": "#/$defs/bytes"
+                            },
+                            "dangerZone": {
+                                "type": "object",
+                                "additionalProperties": false,
                                 "properties": {
-                                    "provider": {
-                                        "const": "custom-generative"
+                                    "images": {
+                                        "type": "boolean"
+                                    },
+                                    "longContext": {
+                                        "type": "boolean"
                                     }
-                                },
-                                "required": [
-                                    "provider"
-                                ]
-                            }
-                        },
-                        "required": [
-                            "config"
-                        ]
-                    },
-                    "then": {
-                        "properties": {
-                            "allowGenerative": {
-                                "const": true
-                            }
-                        },
-                        "required": [
-                            "allowGenerative"
-                        ]
-                    }
-                },
-                {
-                    "if": {
-                        "properties": {
-                            "config": {
-                                "properties": {
-                                    "provider": {
-                                        "enum": [
-                                            "cloudflare-extraction",
-                                            "openrouter-extraction"
-                                        ]
-                                    }
-                                },
-                                "required": [
-                                    "provider"
-                                ]
-                            }
-                        },
-                        "required": [
-                            "config"
-                        ]
-                    },
-                    "then": {
-                        "properties": {
-                            "operation": {
-                                "const": "extraction"
-                            }
-                        }
-                    },
-                    "else": {
-                        "properties": {
-                            "operation": {
-                                "const": "decision"
+                                }
+                            },
+                            "accountId": {
+                                "$ref": "#/$defs/text"
+                            },
+                            "rejectIfBusy": {
+                                "$ref": "#/$defs/boolean"
+                            },
+                            "gateway": {
+                                "$ref": "#/$defs/gateway"
                             }
                         }
                     }
                 }
-            ]
+            }
         },
         "routingProviderDisabled": {
             "anyOf": [
@@ -763,8 +924,17 @@
                                     "type": "boolean"
                                 }
                             }
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
-                    }
+                    },
+                    "required": [
+                        "provider"
+                    ]
                 },
                 {
                     "type": "object",
@@ -799,6 +969,12 @@
                         },
                         "provider": {
                             "const": "openai-decisions"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -847,6 +1023,12 @@
                         },
                         "gateway": {
                             "$ref": "#/$defs/gateway"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -936,6 +1118,12 @@
                         },
                         "noAuth": {
                             "$ref": "#/$defs/boolean"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -988,6 +1176,12 @@
                         },
                         "preset": {
                             "const": "openrouter"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -1072,6 +1266,12 @@
                             "type": "string",
                             "minLength": 1,
                             "pattern": "^[\\u0021-\\u007e]+$"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -1164,6 +1364,12 @@
                         },
                         "options": {
                             "$ref": "#/$defs/options"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -1198,6 +1404,12 @@
                         },
                         "options": {
                             "$ref": "#/$defs/options"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -1252,6 +1464,12 @@
                         },
                         "gateway": {
                             "$ref": "#/$defs/gateway"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [
@@ -1332,11 +1550,34 @@
                                 "decisions",
                                 "systemone"
                             ]
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
+                        },
+                        "protocol": {
+                            "enum": [
+                                "v1",
+                                "alpha"
+                            ]
                         }
                     },
                     "required": [
                         "provider"
-                    ]
+                    ],
+                    "not": {
+                        "required": [
+                            "api",
+                            "protocol"
+                        ],
+                        "properties": {
+                            "api": {
+                                "const": "systemone"
+                            }
+                        }
+                    }
                 },
                 {
                     "type": "object",
@@ -1374,6 +1615,18 @@
                         },
                         "providerPreferences": {
                             "$ref": "#/$defs/openRouterPreferences"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
+                        },
+                        "protocol": {
+                            "enum": [
+                                "v1",
+                                "alpha"
+                            ]
                         }
                     },
                     "required": [
@@ -1415,6 +1668,12 @@
                         },
                         "provider": {
                             "const": "gemini-decisions"
+                        },
+                        "fallbackModel": {
+                            "$ref": "#/$defs/text"
+                        },
+                        "allowModelFallback": {
+                            "type": "boolean"
                         }
                     },
                     "required": [

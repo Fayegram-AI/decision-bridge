@@ -70,7 +70,7 @@ test('Flash dispatches PDF-only and mixed requests with the effective model on R
     const flash = await provider.extract(input);
     assert(calls[0].url.endsWith('/ai/run/@cf/cloudflare/clairic-flash'));
     assert.deepEqual(calls[0].input, { ...input, model: 'clairic-flash' });
-    assert.equal(flash.meta.requestedModel, 'clairic-flash');
+    assert.equal(flash.meta.requestedModel, '@cf/cloudflare/clairic-flash');
     assert.equal(flash.meta.resolvedModel, 'clairic-flash');
     assert.equal(flash.extraction.model, 'reported-build');
     assert.equal(flash.extraction.usage.output_tokens, 2);
@@ -78,8 +78,8 @@ test('Flash dispatches PDF-only and mixed requests with the effective model on R
     assert.equal(flash.extraction.answers.amount.valid, true);
     assert.deepEqual(flash.extraction.answers.items.spans, [null]);
     assert.deepEqual(provider.validateResult(flash, input), flash);
-    await provider.extract({ ...input, model: 'clairic' });
-    assert(calls[1].url.endsWith('/ai/run/@cf/cloudflare/clairic'));
+    await assert.rejects(provider.extract({ ...input, model: 'clairic' }), { code: 'VALIDATION_ERROR' });
+    assert.equal(calls.length, 1);
 
     const mixed = { ...input, state: 'Invoice', documents: [pdf], images: [image] };
     const binding = new CloudflareExtractionProvider({ transport: 'binding', ai: { async run(model, body) {
@@ -99,10 +99,12 @@ test('PDF preflight rejects invalid evidence and applies attachment and serializ
     for (const documents of [[], [null], pdf, ['https://example.test/file.pdf'],
         [{ ...pdf, content_type: 'text/plain' }], [{ ...pdf, remote: false }],
         [{ ...pdf, base64: 'JVBERi1=' }], ['data:application/pdf;base64,AAAA'],
-        [pdf, pdf, pdf, pdf, pdf],
+        Array(33).fill(pdf),
     ]) assert.throws(() => validateExtractionRequest({ ...input, documents }), { code: 'VALIDATION_ERROR' });
-    assert.throws(() => validateExtractionRequest({ ...input, images: Array(5).fill(image), documents: [] }), { code: 'VALIDATION_ERROR' });
-    assert.throws(() => validateExtractionRequest({ ...input, images: Array(4).fill(image), documents: [pdf] }),
+    for (const model of ['clairic', 'clairic-flash']) {
+        assert.doesNotThrow(() => validateExtractionRequest({ ...input, model, images: Array(31).fill(image), documents: [pdf] }));
+    }
+    assert.throws(() => validateExtractionRequest({ ...input, images: Array(32).fill(image), documents: [pdf] }),
         { code: 'VALIDATION_ERROR' });
 
     const MiB = 1024 * 1024;
@@ -115,9 +117,8 @@ test('PDF preflight rejects invalid evidence and applies attachment and serializ
     const four = pdfOfSize(4 * MiB);
     const eight = { ...input, documents: [four, four] };
     assert.doesNotThrow(() => validateExtractionRequest(eight, options));
-    assert.throws(() => validateExtractionRequest(eight), { code: 'REQUEST_TOO_LARGE' });
-    assert.throws(() => validateExtractionRequest({ ...eight, images: [image] }, options),
-        { code: 'REQUEST_TOO_LARGE', message: /total at most 8 MiB/ });
+    assert.doesNotThrow(() => validateExtractionRequest({ ...eight, images: [image] }));
+    assert.throws(() => validateExtractionRequest(eight, { maxRequestBytes: 8 * MiB }), { code: 'REQUEST_TOO_LARGE' });
     assert.throws(() => validateExtractionRequest({ ...input, documents: [pdfOfSize(4 * MiB + 1)] }, options),
         { code: 'REQUEST_TOO_LARGE', message: /at most 4 MiB each/ });
 
@@ -199,11 +200,15 @@ test('saved extraction results retain the native response JSON budget on both pr
     const native = { ...response(input), extension };
     const providers = [
         new CloudflareExtractionProvider({ transport: 'binding', ai: { async run() { return json(native); } } }),
-        new OpenRouterExtractionProvider({ model: 'cloudflare/clairic', apiKey: 'fixture', fetchImpl: async () => json(native) }),
+        new OpenRouterExtractionProvider({ protocol: 'alpha', model: 'cloudflare/clairic', apiKey: 'fixture', fetchImpl: async () => json(native) }),
     ];
     for (const provider of providers) {
         const saved = JSON.parse(JSON.stringify(await provider.extract(input)));
         assert.deepEqual(provider.validateResult(saved, input), saved);
+        for (const patch of [{ modelOrigin: 'invalid' }, { reportedModel: 'another' }, { modelSource: 'invalid' }]) {
+            assert.throws(() => provider.validateResult({ ...saved, meta: { ...saved.meta, ...patch } }, input),
+                { code: 'INVALID_RESPONSE' });
+        }
         assert.throws(() => provider.validateResult({ ...saved, extraction: { ...native, extension: [extension] } }, input),
             { code: 'INVALID_RESPONSE' });
         for (const key of ['meta', 'extraction', 'extension']) {
@@ -255,4 +260,122 @@ test('extraction batches preserve caller model selectors in ordered diagnostics'
     assert.deepEqual(calls.find(call => call.input.model === 'clairic-flash').input.documents, [pdf]);
     assert.equal(inputs[0].model, '@cf/cloudflare/clairic-flash');
     assert(!Object.isFrozen(inputs[0]));
+});
+
+test('extraction batches honor class defaults and disabled fallback before dispatch', async () => {
+    const sent = [];
+    class Extractor {
+        get fallbackModel() { return 'vendor/fallback'; }
+        get allowModelFallback() { return false; }
+        validate(input) { return input; }
+        async extract(input) { sent.push(input.model); }
+    }
+    const provider = new Extractor();
+    await assert.rejects(extractBatch(provider, [request]), { code: 'VALIDATION_ERROR' });
+    assert.deepEqual(sent, []);
+    provider.defaultModel = 'vendor/default';
+    await extractBatch(provider, [request, { ...request, model: 'vendor/explicit' }], { concurrency: 1 });
+    assert.deepEqual(sent, ['vendor/default', 'vendor/explicit']);
+});
+
+test('custom extraction batches reject incompatible or replaced IDs before any row is dispatched', async () => {
+    const sent = [];
+    const provider = { kind: 'extraction', name: 'custom',
+        validate(input) {
+            if (input.model === 'project/mutated') input.model = 'project/other';
+            return input.model === 'project/replaced' ? { ...input, model: 'project/other' } : input;
+        },
+        async extract(input) { sent.push(input.model); },
+    };
+    const valid = { ...request, model: 'project/a' };
+    for (const [model, code] of [['clairic', 'CONFIGURATION_ERROR'], ['project/mutated', 'VALIDATION_ERROR'],
+        ['project/replaced', 'VALIDATION_ERROR']]) {
+        await assert.rejects(extractBatch(provider, [valid, { ...request, model }]), { code });
+    }
+    await assert.rejects(extractBatch({ ...provider, allowModelFallback: false }, [request]), { code: 'VALIDATION_ERROR' });
+    assert.deepEqual(sent, []);
+    await extractBatch(provider, [valid]);
+    assert.deepEqual(sent, ['project/a']);
+    const opaque = { ...provider, validate: input => ({ ...input, model: 'internal' }), extract: async input => input };
+    assert.deepEqual((await extractBatch(opaque, [{ documentId: 7 }]))[0].result, { documentId: 7 });
+});
+
+test('validated Cloudflare snapshots retain the original selector and default through batch and saved replay', async () => {
+    const { provider } = fixture();
+    const implicit = provider.validate(request);
+    const explicit = provider.validate({ ...request, model: '@cf/cloudflare/clairic' });
+    const rows = await extractBatch(provider, [implicit, explicit]);
+    assert.deepEqual(rows.map(row => [row.result.meta.modelOrigin, row.result.meta.requestedModel]),
+        [['default', 'clairic'], ['request', '@cf/cloudflare/clairic']]);
+    assert.deepEqual(provider.validateResult(rows[1].result, explicit), rows[1].result);
+});
+
+test('extraction replay and batches interpret validated requests in the receiving client', async () => {
+    const input = { state: 'Invoice', fields: { text: { type: 'text' } } };
+    const { provider: source } = fixture();
+    const { provider: cloud } = fixture({ model: '@cf/cloudflare/clairic-flash' });
+    const external = new OpenRouterExtractionProvider({ protocol: 'alpha', apiKey: 'fixture', fallbackModel: 'vendor/own',
+        fetchImpl: async (_, init) => json(response(JSON.parse(init.body))) });
+    const implicit = source.validate(input);
+    for (const [client, snapshot, expected] of [
+        [cloud, implicit, 'clairic-flash'],
+        [cloud, external.validate(input), 'clairic-flash'],
+        [external, implicit, 'vendor/own'],
+    ]) {
+        const saved = await client.extract(snapshot);
+        const [row] = await extractBatch(client, [snapshot]);
+        for (const result of [saved, row.result]) {
+            assert.equal(result.meta.resolvedModel, expected);
+            assert.deepEqual(client.validateResult(result, snapshot), result);
+        }
+    }
+    const custom = { defaultModel: 'local', validate: value => value, extract: async value => value.model };
+    assert.equal((await extractBatch(custom, [implicit]))[0].result, 'local');
+    const explicit = source.validate({ ...input, model: 'clairic' });
+    await assert.rejects(extractBatch(custom, [explicit]), { code: 'CONFIGURATION_ERROR' });
+    await assert.rejects(cloud.extract(explicit), { code: 'VALIDATION_ERROR' });
+});
+
+test('Clairic replay enforces live model ownership even when saved metadata agrees with the response', async () => {
+    let reported = 'clairic';
+    const { provider } = fixture({}, data => ({ ...data, model: reported }));
+    const saved = await provider.extract(request);
+    for (reported of ['gemini-decision-2', ' models/gemini-decision-2 ', 'jev-1.16.0', 'luna', ' luna ']) {
+        await assert.rejects(provider.extract(request), { code: 'INVALID_RESPONSE' });
+        const extraction = { ...saved.extraction, model: reported };
+        for (const reportedModel of [reported, undefined]) {
+            const meta = { ...saved.meta, reportedModel };
+            if (reportedModel === undefined) delete meta.reportedModel;
+            assert.throws(() => provider.validateResult({ extraction, meta }, request), { code: 'INVALID_RESPONSE' });
+        }
+    }
+});
+
+test('replay accepts the short configured ID saved for a qualified Clairic alias before modelOrigin', async () => {
+    for (const id of ['clairic', 'clairic-flash']) {
+        const model = '@cf/cloudflare/' + id;
+        const { provider } = fixture({ model });
+        const current = await provider.extract(request);
+        const { modelOrigin, modelSource, reportedModel, ...transport } = current.meta;
+        const legacy = { ...current, meta: { ...transport, requestedModel: id } };
+        assert.deepEqual(provider.validateResult(legacy, request), legacy);
+        assert.deepEqual(provider.validateResult(current, request), current);
+        assert.throws(() => provider.validateResult(legacy, { ...request, model }), { code: 'INVALID_RESPONSE' });
+        assert.throws(() => provider.validateResult({ ...legacy, meta: { ...legacy.meta, modelOrigin } }, request),
+            { code: 'INVALID_RESPONSE' });
+    }
+});
+
+test('custom extraction defaults resolve before environment permission is consulted', async () => {
+    const original = process.env.DECISION_ALLOW_MODEL_FALLBACK;
+    try {
+        process.env.DECISION_ALLOW_MODEL_FALLBACK = 'invalid';
+        const provider = { validate: input => input, extract: async input => input.model, defaultModel: 'project/a' };
+        assert.equal((await extractBatch(provider, [request]))[0].result, 'project/a');
+        await assert.rejects(extractBatch({ ...provider, defaultModel: undefined, fallbackModel: 'project/b' }, [request]),
+            { code: 'CONFIGURATION_ERROR' });
+    } finally {
+        if (original === undefined) delete process.env.DECISION_ALLOW_MODEL_FALLBACK;
+        else process.env.DECISION_ALLOW_MODEL_FALLBACK = original;
+    }
 });

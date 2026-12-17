@@ -3,13 +3,18 @@ import { defineDecisionProvider } from '../../src/custom/decision.mjs';
 
 /** Runnable native delegation example; a new protocol must implement its own wire mapping. */
 export function createProvider(options = {}) {
-    const backend = new JevProvider(options);
+    const { model = 'project/jev-latest', ...connection } = options;
+    const native = id => {
+        if (id !== 'project/jev-latest') throw new TypeError('Unknown project model.');
+        return 'jev-latest';
+    };
+    const backend = new JevProvider({ ...connection, model: native(model) });
     return defineDecisionProvider({
         name: 'project-decision-endpoint',
-        defaultModel: backend.defaultModel,
+        defaultModel: model,
         probabilitySource: backend.probabilitySource,
-        evaluate: (request, callOptions) => backend.evaluate(request, callOptions),
-        listModels: callOptions => backend.listModels(callOptions),
-        getCapabilities: model => backend.getCapabilities(model),
+        evaluate: (request, callOptions) => backend.evaluate({ ...request, model: native(request.model) }, callOptions),
+        listModels: async () => ({ models: [{ name: model }] }),
+        getCapabilities: id => backend.getCapabilities(native(id)),
     });
 }

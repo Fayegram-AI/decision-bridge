@@ -3,7 +3,7 @@
 import { createBridge, CloudflareDecisionsProvider, choice, noul, publicError } from '../src/index.mjs';
 
 try {
-    const provider = new CloudflareDecisionsProvider({ model: process.env.DECISION_MODEL ?? 'clef' });
+    const provider = new CloudflareDecisionsProvider({ model: process.env.DECISION_MODEL });
     const bridge = createBridge({ provider });
     const state = { ticket: 'The production checkout is unavailable.' };
     const common = await bridge.evaluate({ state, questions: {

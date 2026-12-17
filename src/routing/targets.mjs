@@ -1,52 +1,53 @@
 // Lazy targets separate local readiness and pure preflight from client construction.
 import { optionsObject, TRANSPORT_FIELDS } from '../options.mjs';
 import { DecisionError, requireCondition as check } from '../errors.mjs';
-import { cloneJson, freezeJson } from '../validation.mjs';
+import { cloneJson, freezeJson, equalJson } from '../validation.mjs';
 import { providerContract } from '../provider-contract.mjs';
 import { createBridge } from '../bridge.mjs';
-import { createProvider, JevProvider, OpenAIDecisionsProvider, CloudflareDecisionsProvider, OpenRouterDecisionsProvider, GeminiDecisionsProvider } from '../providers/index.mjs';
-import { createExtractionProvider, CloudflareExtractionProvider, OpenRouterExtractionProvider } from '../extraction/index.mjs';
+import { clientProfile, markedRequest } from '../client-selection.mjs';
+import { canonical, inferType, isOpenRouter, policyFields, reconcile, requireModel, selectModel } from '../model-selection.mjs';
+import { createProvider } from '../providers/index.mjs';
+import { createExtractionProvider } from '../extraction/index.mjs';
 import { extractionProviderContract } from '../extraction/result.mjs';
 import { prepareCommonOpenRouterExtraction } from '../extraction/openrouter.mjs';
 import { prepareCommonOpenRouterDecision } from '../providers/openrouter-decisions.mjs';
-import { openRouterSettings, openRouterModel, hasOpenRouterCatalog } from '../providers/openrouter-shared.mjs';
+import { openRouterSettings, hasOpenRouterCatalog } from '../providers/openrouter-shared.mjs';
 import { prepareCommonGeminiDecision } from '../providers/gemini-codec.mjs';
-import { GEMINI_MODEL, GEMINI_REQUEST_CEILING, geminiModel } from '../providers/gemini-profile.mjs';
-import { validateExtractionRequest, extractionModel } from '../extraction/validation.mjs';
+import { GEMINI_REQUEST_CEILING } from '../providers/gemini-profile.mjs';
+import { validateExtractionRequest } from '../extraction/validation.mjs';
 import { preflightCommonJevDecision } from '../providers/jev-preflight.mjs';
 import { preflightCommonDecision } from '../providers/decisions-preflight.mjs';
 import { preflightCommonCloudflareDecision } from '../providers/cloudflare-preflight.mjs';
-import { cloudflareModel, cloudflareGateway, validateCloudflareLimits } from '../providers/cloudflare-profile.mjs';
-import { resolveOpenAIModel } from '../providers/openai-profile.mjs';
+import { cloudflareGateway, validateCloudflareLimits } from '../providers/cloudflare-profile.mjs';
 import { jevDangerZone, jevRequestLimit } from '../providers/jev-profile.mjs';
 import { validateApiKey, parseBaseURL } from '../transport.mjs';
 import { ROUTE_FIELDS, integer } from './configuration.mjs';
+
+// CLI-only context stays outside the public registration shape and provider wire settings.
+export const registryEnvironment = new WeakMap();
+export const factoryProfiles = new WeakMap();
 
 const NATIVE = ['gemini-decisions', 'openrouter-decisions', 'openrouter-extraction', 'jev', 'openai-decisions', 'cloudflare-decisions', 'cloudflare-extraction'];
 const pure = { 'gemini-decisions': (request, options) => prepareCommonGeminiDecision(request, options).request,
     'openrouter-decisions': (request, options) => prepareCommonOpenRouterDecision(request, options).request, 'openrouter-extraction': prepareCommonOpenRouterExtraction, jev: preflightCommonJevDecision, 'openai-decisions': preflightCommonDecision,
     'cloudflare-decisions': preflightCommonCloudflareDecision, 'cloudflare-extraction': validateExtractionRequest };
-const modelDefault = { 'gemini-decisions': GEMINI_MODEL, jev: 'jev-latest', 'openai-decisions': 'default', 'cloudflare-decisions': 'clef', 'cloudflare-extraction': 'clairic' };
-// OpenRouter routes may defer model selection until the request arrives.
-const openRouterRouteModel = value => value === undefined ? undefined : openRouterModel(value);
-const normalize = { 'gemini-decisions': geminiModel, 'openai-decisions': resolveOpenAIModel, 'cloudflare-decisions': cloudflareModel,
-    'cloudflare-extraction': extractionModel, 'openrouter-decisions': openRouterRouteModel, 'openrouter-extraction': openRouterRouteModel };
 
-function nativeConfig(input) {
-    const type = Object.getOwnPropertyDescriptor(input ?? {}, 'type')?.value;
+function nativeConfig(input, model, operation) {
+    check(input && typeof input === 'object' && !Object.hasOwn(input, 'model'),
+        'Move config.model to route.model and remove config.model.', 'CONFIGURATION_ERROR');
+    const supplied = Object.getOwnPropertyDescriptor(input, 'type')?.value;
+    const type = supplied === undefined ? inferType(model, operation) : supplied;
     check(NATIVE.includes(type), 'Unknown routing native provider type.', 'CONFIGURATION_ERROR');
     const cloudflare = type.startsWith('cloudflare-');
-    optionsObject(input, ['type', 'apiKey', 'baseURL', 'model', ...TRANSPORT_FIELDS,
+    optionsObject(input, ['type', 'apiKey', 'baseURL', ...TRANSPORT_FIELDS,
         ...(cloudflare ? ['transport', 'accountId', 'ai', 'rejectIfBusy', 'gateway'] : []),
-        ...(type === 'jev' ? ['dangerZone'] : []), ...(type.startsWith('openrouter-') ? ['api', 'providerPreferences'] : [])], 'Route provider config');
+        ...(type === 'jev' ? ['dangerZone'] : []), ...(type.startsWith('openrouter-') ? ['api', 'protocol', 'providerPreferences'] : [])], 'Route provider config');
     // Snapshot JSON settings, retaining only the explicitly supported opaque handles.
     const { fetchImpl, ai, ...json } = input;
-    const config = { ...cloneJson(Object.fromEntries(Object.entries(json).filter(([, value]) => value !== undefined)), 'route config', 'CONFIGURATION_ERROR'),
+    const config = { type, ...cloneJson(Object.fromEntries(Object.entries(json).filter(([, value]) => value !== undefined)), 'route config', 'CONFIGURATION_ERROR'),
         ...(fetchImpl === undefined ? {} : { fetchImpl }), ...(ai === undefined ? {} : { ai }) };
     check(fetchImpl === undefined || typeof fetchImpl === 'function', 'fetchImpl must be a function.', 'CONFIGURATION_ERROR');
-    if (config.model !== undefined) check(typeof config.model === 'string' && config.model.trim(), 'Invalid route model.', 'CONFIGURATION_ERROR');
-    config.model ??= modelDefault[type];
-    if (normalize[type]) normalize[type](config.model);
+    if (model !== undefined) canonical(type, model, 'CONFIGURATION_ERROR');
     for (const key of ['timeoutMs', 'maxResponseBytes', 'maxRequestBytes']) if (config[key] !== undefined) {
         const ceiling = key === 'maxRequestBytes' && type === 'gemini-decisions' ? GEMINI_REQUEST_CEILING
             : key.endsWith('Bytes') ? 67108864 : 2147483647;
@@ -68,6 +69,7 @@ function nativeConfig(input) {
         if (config.gateway !== undefined) config.gateway = cloudflareGateway(config.gateway);
         validateCloudflareLimits(config);
     }
+    delete config.model;
     return Object.freeze(config);
 }
 
@@ -79,9 +81,10 @@ function readyNative(config) {
 }
 
 /** Does not inspect supplied provider methods until an execution or inspection preflight. */
-export function target(id, input, recovery) {
+export function target(id, input, recovery, permission, env) {
     optionsObject(input, ROUTE_FIELDS, 'Concrete route');
-    input = { ...input };
+    input = Object.assign(Object.create(null), input);
+    policyFields(input);
     check([input.provider, input.config, input.factory].filter(value => value !== undefined).length === 1,
         'Each route needs exactly one provider, config or factory.', 'CONFIGURATION_ERROR');
     for (const key of ['enabled', 'required', 'ready', 'singleDispatch', 'allowGenerative']) check(input[key] === undefined || typeof input[key] === 'boolean', `${key} must be boolean.`, 'CONFIGURATION_ERROR');
@@ -89,7 +92,7 @@ export function target(id, input, recovery) {
     check(input.description === undefined || (typeof input.description === 'string' && input.description.length <= 2000), 'Route description exceeds 2000 characters.', 'CONFIGURATION_ERROR');
     check(input.cooldownGroup === undefined || (typeof input.cooldownGroup === 'string' && input.cooldownGroup.length > 0 && input.cooldownGroup.length <= 100), 'Invalid cooldownGroup.', 'CONFIGURATION_ERROR');
     check(input.model === undefined || (typeof input.model === 'string' && input.model.trim()), 'Invalid route model.', 'CONFIGURATION_ERROR');
-    let config = input.config === undefined ? undefined : nativeConfig(input.config);
+    let config = input.config === undefined ? undefined : nativeConfig(input.config, input.model, input.operation);
     const operation = input.operation ?? (config?.type.endsWith('-extraction') ? 'extraction' : 'decision');
     check(input.kind === undefined || !config && operation === 'decision' && ['decision', 'generative'].includes(input.kind),
         'kind applies only to supplied decision providers or factories.', 'CONFIGURATION_ERROR');
@@ -100,12 +103,19 @@ export function target(id, input, recovery) {
         'Extraction routes require an extraction provider.', 'CONFIGURATION_ERROR');
     let provider = input.provider;
     check(input.provider === undefined || !!provider, 'A supplied provider must be an object.', 'CONFIGURATION_ERROR');
-    const providerType = () => config?.type ?? (provider instanceof GeminiDecisionsProvider ? 'gemini-decisions' : provider instanceof JevProvider ? 'jev'
-        : provider instanceof OpenAIDecisionsProvider ? 'openai-decisions'
-            : provider instanceof CloudflareDecisionsProvider ? 'cloudflare-decisions'
-                : provider instanceof CloudflareExtractionProvider ? 'cloudflare-extraction'
-                    : provider instanceof OpenRouterDecisionsProvider ? 'openrouter-decisions'
-                        : provider instanceof OpenRouterExtractionProvider ? 'openrouter-extraction' : undefined);
+    const declared = factoryProfiles.get(input.factory);
+    function profile() {
+        if (!provider) return config ?? declared;
+        const client = clientProfile(provider);
+        // An application module cannot silently claim the native selector namespace.
+        return declared?.type === 'custom' ? { ...client, type: 'custom' } : client;
+    }
+    function verifyModel(client) {
+        const { type, binding } = clientProfile(client);
+        if (input.model !== undefined) canonical(type, input.model, 'CONFIGURATION_ERROR');
+        reconcile(type, input.model, binding, 'CONFIGURATION_ERROR');
+    }
+    if (provider) verifyModel(provider);
     const contract = provider && operation === 'decision' ? providerContract(provider) : undefined;
     const kind = contract?.kind ?? input.kind ?? (operation === 'extraction' ? 'extraction' : 'decision');
     check(input.kind === undefined || input.kind === (contract?.kind ?? kind), 'Provider kind mismatch.', 'CONFIGURATION_ERROR');
@@ -119,26 +129,48 @@ export function target(id, input, recovery) {
             config = Object.freeze({ ...config, maxRetries: 0 });
         } else check(input.singleDispatch === true, 'Failover requires singleDispatch: true for supplied providers and factories.', 'CONFIGURATION_ERROR');
     }
-    const selectedModel = input.model ?? config?.model ?? provider?.defaultModel;
-    check(!config || input.model === undefined || canonical(config.type, input.model) === canonical(config.type, config.model), 'Conflicting route model settings.', 'CONFIGURATION_ERROR');
     const descriptor = { id, operation, kind, enabled: input.enabled !== false, required: input.required === true,
-        description: input.description ?? '', model: selectedModel, cooldownGroup: input.cooldownGroup,
+        description: input.description ?? '',
+        // A factory may be ineligible before its implementation is ever loaded.
+        opaqueRegistration: input.factory && !declared ? Object.freeze({ model: input.model }) : undefined,
+        get binding() { return profile()?.binding; },
+        get model() { return input.model ?? profile()?.binding; },
+        get type() { return profile()?.type; },
+        get api() {
+            const info = profile();
+            return info?.type === 'openrouter-decisions' ? info.api ?? 'decisions'
+                : info?.type === 'openrouter' ? 'chat' : info?.type;
+        },
+        get fallback() { return input.fallbackModel ?? profile()?.fallbackModel; }, cooldownGroup: input.cooldownGroup,
         isReady: () => input.ready !== false && (config ? readyNative(config) : true),
-        get defersModelSupport() { return providerType()?.startsWith('openrouter-') === true; },
+        get defersModelSupport() { return isOpenRouter(descriptor.type); },
         get catalogSource() {
             if (provider) return hasOpenRouterCatalog(provider) ? provider : undefined;
             if (config?.type.startsWith('openrouter-') && config.api !== 'systemone') return config;
         },
-        isInitialized: () => !!provider, canonical: value => canonical(providerType(), value),
-        preflight(request) {
-            // A factory's model aliases and capabilities are unknown until it initializes.
-            if (!config && !provider) return undefined;
-            const model = selectedModel ?? provider?.defaultModel;
-            if (request.model !== undefined && model !== undefined) check(descriptor.canonical(request.model) === descriptor.canonical(model),
-                'Request model conflicts with the concrete route.', 'UNSUPPORTED_CAPABILITY');
-            const resolved = request.model === undefined && model !== undefined ? { ...request, model } : request;
-            if (config) return pure[config.type](resolved, preflightOptions(config));
-            return operation === 'extraction' ? provider.validate(resolved) : createBridge({ provider }).validate(resolved);
+        isInitialized: () => !!provider,
+        canonical: value => value === undefined ? undefined : canonical(descriptor.type, value),
+        resolve(requested) {
+            const info = profile();
+            if (!info) return { state: 'deferred' };
+            if (info.type === 'custom' && requested === undefined && input.model === undefined && info.defaultModel !== undefined) {
+                canonical(info.type, info.defaultModel);
+            }
+            return selectModel({ env, type: info.type, api: descriptor.api, protocol: info.protocol, operation, binding: info.binding, route: input.model,
+                requested, defaultModel: info.defaultModel, fallbackModel: descriptor.fallback,
+                allowModelFallback: permission ?? info.allowModelFallback });
+        },
+        preflight(request, previous, lock) {
+            if (!provider && !config) return;
+            const selection = previous?.selection ?? lock ?? requireModel(descriptor.resolve(request.model));
+            const resolved = previous?.request ?? (provider ? markedRequest(provider, request, selection)
+                : freezeJson({ ...request, model: selection.model }));
+            if (config) pure[config.type](resolved, preflightOptions(config));
+            else if (operation === 'extraction') {
+                const validated = provider.validate(resolved);
+                if (validated?.model !== undefined) reconcile(descriptor.type, validated.model, selection.model, 'UNSUPPORTED_CAPABILITY');
+            } else createBridge({ provider }).validate(resolved);
+            return Object.freeze({ request: resolved, selection });
         },
         async initialize(signal) {
             if (provider) {
@@ -156,35 +188,42 @@ export function target(id, input, recovery) {
                 throw new DecisionError('Route provider initialization failed.', { code: 'CONFIGURATION_ERROR' });
             }
             if (operation === 'decision') check(providerContract(initialized).kind === kind, 'Initialized provider kind mismatch.', 'CONFIGURATION_ERROR');
-            if (!signal.aborted) provider = initialized;
+            verifyModel(initialized);
+            if (!signal.aborted) provider ??= initialized;
+            if (provider) return provider;
             return initialized;
         },
         // Private identity is never exposed in inspection or diagnostics.
-        identity: input.provider ?? input.factory ?? config,
+        get identity() { return provider ?? input.factory ?? config; },
         config,
     };
     return Object.freeze(descriptor);
 }
 
 function withoutType(config) { const { type: _type, ...rest } = config; return rest; }
-function canonical(type, value) { return normalize[type] ? normalize[type](value) : value; }
 function preflightOptions(config) {
-    return Object.fromEntries(['model', 'maxRequestBytes', 'providerPreferences', ...(config.type === 'jev' ? ['dangerZone'] : []),
+    return Object.fromEntries(['model', 'maxRequestBytes', 'protocol', 'providerPreferences', ...(config.type === 'jev' ? ['dangerZone'] : []),
         ...(config.type.startsWith('cloudflare-') ? ['transport', 'gateway', 'maxRetries', 'rejectIfBusy'] : [])]
         .filter(key => config[key] !== undefined).map(key => [key, config[key]]));
 }
 
 export function createTargets(options) {
     const entries = Object.entries(options.routes).filter(([id]) => id !== 'auto').map(([id, value]) => [id,
-        target(id, value, !!options.auto?.failover && options.auto.candidates.includes(id))]);
+        target(id, value, !!options.auto?.failover && options.auto.candidates.includes(id), options.allowModelFallback, registryEnvironment.get(options.routes))]);
     // Reject duplicates we can prove; opaque factories/accounts are not guessed equivalent.
     for (let i = 0; i < entries.length; i++) for (let j = 0; j < i; j++) {
         const a = entries[i][1]; const b = entries[j][1];
-        const sameConfig = a.config && b.config && a.config.fetchImpl === b.config.fetchImpl && a.config.ai === b.config.ai &&
-            JSON.stringify(Object.entries(a.config).filter(([key]) => !['model', 'fetchImpl', 'ai'].includes(key)).sort()) ===
-            JSON.stringify(Object.entries(b.config).filter(([key]) => !['model', 'fetchImpl', 'ai'].includes(key)).sort());
-        check(!(a.operation === b.operation && a.canonical(a.model) === b.canonical(b.model) &&
-            (a.identity === b.identity || sameConfig)), 'Duplicate concrete route target.', 'CONFIGURATION_ERROR');
+        const equal = (target, value) => target.type ? target.canonical(value) : value;
+        check(!(a.operation === b.operation && equal(a, a.model) === equal(b, b.model) &&
+            (a.model !== undefined || a.fallback === b.fallback) && sameConnection(a, b)), 'Duplicate concrete route target.', 'CONFIGURATION_ERROR');
     }
     return new Map(entries);
+}
+
+// Compare only known identities. A client returned by two different factories may be shared.
+export function sameConnection(a, b) {
+    if (a.identity === b.identity) return true;
+    if (!a.config || !b.config || a.config.fetchImpl !== b.config.fetchImpl || a.config.ai !== b.config.ai) return false;
+    return Object.keys({ ...a.config, ...b.config }).every(key =>
+        ['fetchImpl', 'ai'].includes(key) || equalJson(a.config[key], b.config[key]));
 }

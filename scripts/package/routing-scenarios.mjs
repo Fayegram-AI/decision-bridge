@@ -19,7 +19,7 @@ writeFileSync('routing-provider.mjs', 'export function createProvider() { return
     '{ kind: "decision", name: "installed", defaultModel: "fixture", evaluate: ' + provider.evaluate.toString().replace('async evaluate(', 'async function(') + ' }; }');
 writeFileSync('routing-config.json', JSON.stringify({ schemaVersion: 2, defaultRoute: 'auto', routes: {
     auto: { policy: 'deterministic', candidates: ['primary'] },
-    primary: { config: { provider: 'custom-decision', module: './routing-provider.mjs', model: 'fixture' } },
+    primary: { model: 'fixture', config: { provider: 'custom-decision', module: './routing-provider.mjs' } },
 } }));
 writeFileSync('routing-request.json', JSON.stringify(request));
 const cli = command => JSON.parse(execFileSync(process.execPath, ['node_modules/' + ${JSON.stringify(name)} + '/bin/decision.mjs',
@@ -39,15 +39,15 @@ const fetchImpl = async (url, init) => {
     return Response.json({ model: 'served', answers: { yes: { type: 'noul', noul: 0.5 } },
         usage: { input_tokens: 1, output_tokens: 0 } });
 };
-const config = id => ({ type: 'openrouter-decisions', model: 'vendor/' + id, apiKey: 'fixture', fetchImpl });
+const route = id => ({ model: 'vendor/' + id, config: { type: 'openrouter-decisions', apiKey: 'fixture', fetchImpl } });
 const proxy = routing.createDecisionRouter({ defaultRoute: 'auto', routes: {
-    auto, first: { config: config('first') }, second: { config: config('second') },
+    auto, first: route('first'), second: route('second'),
 } });
 assert.equal((await proxy.evaluate(audio)).meta.routing.selectedRoute, 'second');
 assert.deepEqual(calls, ['GET', 'POST']);
 writeFileSync('routing-config.json', JSON.stringify({ schemaVersion: 2, defaultRoute: 'auto', routes: {
-    auto, ...Object.fromEntries(auto.candidates.map(id => [id, { config: {
-        provider: 'openrouter-decisions', model: 'vendor/' + id, apiKeyEnv: 'FIXTURE_KEY' } }])),
+    auto, ...Object.fromEntries(auto.candidates.map(id => [id, { model: 'vendor/' + id, config: {
+        provider: 'openrouter-decisions', apiKeyEnv: 'FIXTURE_KEY' } }])),
 } }));
 writeFileSync('routing-request.json', JSON.stringify(audio));
 writeFileSync('catalog-fetch.mjs', 'import assert from "node:assert/strict"; const calls = [], catalog = ' +

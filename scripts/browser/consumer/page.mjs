@@ -42,6 +42,8 @@ const scenarios = {
     worker: exerciseWorker,
     nativeFetchDefault: () => extract(),
     nativeFetchInjected: () => extract(provider(window.fetch)),
+    redirectRefusal: () => rejectsWith(() => extract(provider((url, init) =>
+        globalThis.fetch(url + '?redirect=1', init))), 'NETWORK_ERROR'),
     foreignRequest: () => extract(provider(), foreign.JSON.parse(JSON.stringify(input))),
     foreignSignal: () => extract(provider(), input, { signal: new foreign.AbortController().signal }),
     foreignResponse: () => extract(provider(() => foreign.Response.json({ success: true, result: nativeResult }))),
@@ -63,7 +65,7 @@ const scenarios = {
         };
         const router = createDecisionRouter({ defaultRoute: 'auto', routes: {
             auto: { policy: 'deterministic', candidates: ['proxy'] },
-            proxy: { config: { type: 'openrouter-decisions', model: 'vendor/model', apiKey: 'fixture', fetchImpl } },
+            proxy: { model: 'vendor/model', config: { type: 'openrouter-decisions', apiKey: 'fixture', fetchImpl } },
         } });
         const request = { state: 'Text', questions: { q: { type: 'noul', instructions: 'Present?' } } };
         const controller = new foreign.AbortController();

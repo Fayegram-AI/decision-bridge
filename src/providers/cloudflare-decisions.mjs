@@ -1,3 +1,4 @@
+import { executeModel, clientOptions, admitted } from '../client-selection.mjs';
 import { optionsObject, TRANSPORT_FIELDS } from '../options.mjs';
 import { DecisionError, requireCondition as check, withResponseMeta } from '../errors.mjs';
 import { freezeJson } from '../validation.mjs';
@@ -19,7 +20,7 @@ export class CloudflareDecisionsProvider {
     #timeoutMs;
 
     constructor(options = {}) {
-        const supplied = optionsObject(options, ['transport', 'accountId', 'apiKey', 'baseURL', 'ai', 'model',
+        const supplied = clientOptions(this, 'cloudflare-decisions', options, ['transport', 'accountId', 'apiKey', 'baseURL', 'ai', 'model',
             'rejectIfBusy', 'gateway', ...TRANSPORT_FIELDS], 'Cloudflare Decisions options');
         const kind = supplied.transport === undefined ? 'rest' : supplied.transport;
         check(['rest', 'binding'].includes(kind), 'Unknown Cloudflare transport.', 'CONFIGURATION_ERROR');
@@ -36,7 +37,9 @@ export class CloudflareDecisionsProvider {
 
     getCapabilities(model = this.defaultModel) { return builtInCapabilities(this.name, model); }
     getResultValidationOptions() { return CLOUDFLARE_RESULT_OPTIONS; }
-    validateRequest(request) { preflightCommonCloudflareDecision(request, this.#settings); }
+    validateRequest(request) {
+        request = admitted(this, request).request; preflightCommonCloudflareDecision(request, this.#settings);
+    }
 
     async #perform(request, options) {
         const { data, meta } = await this.#transport.request(request, options);
@@ -62,6 +65,10 @@ export class CloudflareDecisionsProvider {
     }
 
     createDecision(input, options = {}) {
+        return executeModel(this, input, options, this.#createDecision);
+    }
+
+    async #createDecision(input, options) {
         return this.#call(options, (call, budget) => {
             const request = preflightCloudflareDecision(input, this.#settings);
             budget.throwIfAborted();
@@ -70,6 +77,10 @@ export class CloudflareDecisionsProvider {
     }
 
     evaluate(input, options = {}) {
+        return executeModel(this, input, options, this.#evaluate);
+    }
+
+    async #evaluate(input, options) {
         return this.#call(options, async (call, budget) => {
             const { request, native } = prepareCommonCloudflareDecision(input, this.#settings);
             budget.throwIfAborted();

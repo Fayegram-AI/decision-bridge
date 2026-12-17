@@ -137,7 +137,7 @@ test('named cooldown groups share only with explicitly grouped routes, preservin
             throw new DecisionError('busy', { code: 'RATE_LIMITED' });
         }) },
         b: { singleDispatch: true, provider: worker('b') },
-        c: { cooldownGroup: 'b', singleDispatch: true, provider: worker('c') },
+        c: { model: 'a', cooldownGroup: 'b', singleDispatch: true, provider: worker('c') },
     }));
     const result = await router.evaluate(request);
     assert.equal(result.meta.routing.selectedRoute, 'b');
@@ -149,7 +149,7 @@ test('named cooldown groups share only with explicitly grouped routes, preservin
 test('cooldowns cannot turn a model or capability mismatch into a temporary failure', async () => {
     let calls = 0;
     const router = createDecisionRouter(registry({ candidates: ['a'], cooldown: { durationMs: 10000 } }, {
-        a: { provider: worker('a', () => { calls++; throw new DecisionError('busy', { code: 'RATE_LIMITED' }); }) },
+        a: { model: 'a', provider: worker('a', () => { calls++; throw new DecisionError('busy', { code: 'RATE_LIMITED' }); }) },
     }));
     await assert.rejects(router.evaluate(request), { code: 'RATE_LIMITED' });
     const incompatible = [{ ...request, model: 'other' }, { state: 'task', questions: {
@@ -193,9 +193,9 @@ test('lazy native aliases remain provisional until initialization and match warm
             initialized++; return worker('a', () => { calls++; });
         } },
     } });
-    assert.equal(incompatible.inspect({ ...request, model: 'b' }).outcome, 'unresolved');
+    assert.equal(incompatible.inspect({ ...request, model: 'b' }).outcome, 'impossible');
     await assert.rejects(incompatible.evaluate({ ...request, model: 'b' }), { code: 'NO_ELIGIBLE_ROUTE' });
-    assert.equal(initialized, 1); assert.equal(calls, 0);
+    assert.equal(initialized, 0); assert.equal(calls, 0);
 });
 
 test('execution preflight consumes the work budget before any inference', async t => {

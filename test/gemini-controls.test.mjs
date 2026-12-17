@@ -42,7 +42,7 @@ test('resolution conflicts, invalid modalities and unsupported profiles fail bef
         { ...image, resolution: 'auto' }, { ...video, resolution: 'ultra_high' },
         ...['auto', 'low', 'high', 'original'].map(detail => ({ ...image, resolution: 'high', detail })),
         { type: 'audio', dataUrl: 'data:audio/wav;base64,YQ==', resolution: 'low' },
-        { type: 'document', url: 'https://example.com/a.pdf', resolution: 'low' },
+        { type: 'document', url: 'https://example.com/a.pdf', resolution: 'ultra_high' },
     ];
     for (const part of invalid) assert.throws(() => validateRequest({ input: [part], questions }, 'gemini-decision-1'));
     assert.throws(() => validateRequest({ state: 'x', questions: { q: {
@@ -88,4 +88,37 @@ test('routing admits only resolution-capable providers and redacts sources from 
     assert.equal(result.meta.schemaVersion, 8);
     assert.equal(result.meta.routing.selectedRoute, 'a');
     assert.equal(calls, 1);
+});
+
+test('Gemini PDF controls preserve omissions and layer selection across both generations', async () => {
+    const doc = { type: 'document', url: 'https://example.com/a.pdf' };
+    const pageOptions = { startPage: 2, endPage: 3, contentLayers: ['page_text', 'page_image'] };
+    const page_options = { start_page: 2, end_page: 3, content_layers: pageOptions.contentLayers };
+    const input = [doc, { ...doc, resolution: 'low', pageOptions }, { ...video, url: 'https://youtu.be/id' }];
+    const provider = new GeminiDecisionsProvider({ apiKey: 'fixture', fetchImpl: async (_, init) => {
+        const body = JSON.parse(init.body);
+        assert.equal(body.input[0].processing, undefined);
+        assert.deepEqual(body.input[1].processing, { page_options });
+        assert.equal(body.input[1].resolution, 'low');
+        assert.equal(body.input[2].uri, input[2].url);
+        return Response.json(geminiResponse(body));
+    } });
+    assert.equal(commonSchemaVersion({ input: [doc] }), 7);
+    for (const model of ['gemini-decision-1', 'gemini-decision-2']) {
+        const router = createDecisionRouter({ defaultRoute: 'auto', routes: {
+            auto: { policy: 'deterministic', candidates: ['google', 'other'] }, google: { provider, model },
+            other: { model: 'other', config: { type: 'openrouter-decisions', apiKey: 'fixture' } },
+        } });
+        const result = await router.evaluate({ input, questions });
+        assert.equal(result.meta.schemaVersion, 9);
+        assert.equal(result.model, model);
+    }
+    for (const options of [null, { startPage: 0 }, { endPage: 1.5 }, { startPage: 3, endPage: 2 },
+        { contentLayers: [] }, { contentLayers: ['text'] }, { contentLayers: ['page_text', 'page_text'] }, { start_page: 1 }]) {
+        assert.throws(() => validateRequest({ input: [{ ...doc, pageOptions: options }], questions }, provider.defaultModel));
+    }
+    for (const processing of [{ page_options: pageOptions }, { page_options: { end_page: 0 } }, { bad: {} }]) {
+        await assert.rejects(provider.createDecision({ input: { type: 'document', mime_type: 'application/pdf', uri: doc.url, processing },
+            questions }), { code: 'VALIDATION_ERROR' });
+    }
 });

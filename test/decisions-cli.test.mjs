@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
+import { OpenAIDecisionsProvider } from '../src/providers/openai-decisions.mjs';
 import { runCli } from '../src/cli/main.mjs';
 import { loadConfig } from '../src/cli/config.mjs';
 import { streams, temporaryWorkspace } from './support.mjs';
@@ -113,7 +114,7 @@ test('native init creates a request that validates with --native', async t => {
     const init = await invoke(['init', '--provider', 'openai-decisions', '--native'], undefined, { cwd });
     assert.equal(init.code, 0, init.stderr);
     const config = JSON.parse(await readFile(join(cwd, 'decision.config.json'), 'utf8'));
-    assert.equal(config.model, 'default');
+    assert.equal(config.model, undefined);
     assert.equal(Object.hasOwn(JSON.parse(await readFile(join(cwd, 'request.json'), 'utf8')), 'model'), false);
     assert.equal(config.apiKeyEnv, undefined);
     const result = await invoke(['validate', 'request.json', '--config', 'decision.config.json', '--native'], undefined, { cwd });
@@ -157,7 +158,7 @@ test('OpenAI generation settings fail offline and provider switches discard them
     const cwd = await temporaryWorkspace(t);
     await writeFile(join(cwd, 'config.json'), JSON.stringify({ provider: 'custom-generative', preset: 'openai-compatible', model: 'other', responseFormat: 'text', maxTokens: 10 }));
     const loaded = await loadConfig({ configPath: 'config.json', cwd, env: {}, overrides: { provider: 'openai-decisions' } });
-    assert.equal(loaded.config.model, 'default');
+    assert.equal(loaded.config.model, undefined);
     assert.equal(loaded.config.maxTokens, undefined);
     assert.equal(loaded.config.responseFormat, undefined);
     assert.equal(loaded.config.maxRetries, undefined);
@@ -175,9 +176,9 @@ test('OpenAI selectors follow CLI precedence through offline validation and comm
     await writeFile(join(cwd, 'config.json'), JSON.stringify({ provider: 'openai-decisions', model: 'luna' }));
     const cases = [
         { selected: 'luna', extra: [], extraEnv: {} },
-        { selected: 'default', extra: [], extraEnv: { DECISION_MODEL: 'default' } },
+        { selected: 'luna', extra: [], extraEnv: { DECISION_MODEL: 'default' } },
         { selected: 'gpt-6-luna', model: 'gpt-6-luna', extra: [], extraEnv: { DECISION_MODEL: 'luna' } },
-        { selected: 'default', model: 'luna', extra: ['--model', 'default'], extraEnv: { DECISION_MODEL: 'gpt-6-luna' } },
+        { selected: 'luna', model: 'luna', extra: ['--model', 'default'], extraEnv: { DECISION_MODEL: 'gpt-6-luna' } },
     ];
     for (const [input, mode] of [[common, []], [native, ['--native']]]) {
         for (const entry of cases) {
@@ -275,4 +276,26 @@ test('native CLI preflight cannot dispatch after consuming the evaluation deadli
     assert.equal(JSON.parse(result.stderr).error.code, 'TIMEOUT');
     assert.equal(result.stdout, '');
     assert.equal(bodies.length, 0);
+});
+
+test('native CLI distinguishes a late completion from caller cancellation', async t => {
+    const args = ['evaluate', '-', '--provider', 'openai-decisions', '--native', '--timeout-ms', '1000'];
+    const env = { OPENAI_API_KEY: 'fixture-secret' };
+    const controller = new AbortController();
+    let now = 0;
+    let calls = 0;
+    t.mock.method(performance, 'now', () => now);
+    t.mock.method(OpenAIDecisionsProvider.prototype, 'createDecision', async () => {
+        // Advance the clock inside dispatch, before the real timer gets a turn.
+        if (++calls === 2) controller.abort();
+        now += 1001;
+        return {};
+    });
+    for (const [exit, code] of [[1, 'TIMEOUT'], [130, 'ABORTED']]) {
+        const result = await invoke(args, JSON.stringify(native), { env, signal: controller.signal });
+        assert.equal(result.code, exit, result.stderr);
+        assert.equal(JSON.parse(result.stderr).error.code, code);
+        assert.equal(result.stdout, '');
+    }
+    assert.equal(calls, 2);
 });

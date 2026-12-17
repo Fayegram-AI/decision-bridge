@@ -2,8 +2,9 @@
 import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord } from '../validation.mjs';
 import { validateProbabilitySum } from '../probabilities.mjs';
-import { GEMINI_JSON_NODES } from './gemini-profile.mjs';
+import { GEMINI_JSON_NODES, geminiGeneration, geminiModel, reportedGeminiModel } from './gemini-profile.mjs';
 
+const consistent = (value, expected) => value >= expected - 0.001 && value <= expected + 0.001;
 const safetyCodes = new Set(['safety', 'prohibited_content', 'blocklist', 'image_safety', 'content_blocked']);
 const feedbackCodes = new Set(['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'OTHER', 'IMAGE_SAFETY',
     'CONTENT_BLOCKED', 'IMAGE_PROHIBITED_CONTENT', 'IMAGE_OTHER', 'JAILBREAK']);
@@ -46,6 +47,12 @@ export function validateGeminiDecision(input, request) {
     valid(isRecord(response), 'Invalid Gemini decision response.');
     valid(!response.error, 'Provider returned an error response.');
     feedback(response.prompt_feedback);
+    const generation = geminiGeneration(request.model);
+    if (response.model !== undefined) {
+        valid(typeof response.model === 'string' && response.model.trim(), 'Invalid Gemini reported model.');
+        const id = reportedGeminiModel(response.model);
+        valid(id === undefined || id === geminiModel(request.model), 'Gemini reported a different model.');
+    }
     usage(response.usage);
     valid(isRecord(response.answers) && Object.keys(response.answers).length === Object.keys(request.questions).length,
         'Gemini answer count mismatch.');
@@ -54,8 +61,8 @@ export function validateGeminiDecision(input, request) {
         valid(Object.hasOwn(response.answers, id) && isRecord(answer) && answer.type === question.type, 'Gemini answer type or key mismatch.');
         valid(probability(answer.confidence), 'Invalid Gemini confidence.');
         if (question.type === 'noul') {
-            valid(probability(answer.noul) && answer.noul >= 0.01 && answer.noul <= 0.99, 'Invalid Gemini yes/no probability.');
-            valid(Math.abs(answer.confidence - Math.max(answer.noul, 1 - answer.noul)) <= 0.001, 'Inconsistent Gemini yes/no confidence.');
+            valid(probability(answer.noul) && answer.noul >= generation.minimum && answer.noul <= generation.maximum, 'Invalid Gemini yes/no probability.');
+            valid(consistent(answer.confidence, Math.max(answer.noul, 1 - answer.noul)), 'Inconsistent Gemini yes/no confidence.');
             continue;
         }
         const labels = question.type === 'choice' ? Object.keys(question.criteria) : question.criteria.map((_, index) => String(index));
@@ -63,7 +70,10 @@ export function validateGeminiDecision(input, request) {
             labels.every(label => Object.hasOwn(answer.probabilities, label) && probability(answer.probabilities[label])), 'Invalid Gemini distribution.');
         validateProbabilitySum(Object.values(answer.probabilities));
         const highest = Math.max(...Object.values(answer.probabilities));
-        valid(Math.abs(answer.confidence - highest) <= 0.001, 'Inconsistent Gemini confidence.');
+        // Decision 2 scores report cluster confidence. Google does not publish a reconstruction formula.
+        if (question.type === 'choice' || !generation.spreadAware) {
+            valid(consistent(answer.confidence, highest), 'Inconsistent Gemini confidence.');
+        }
         if (question.type === 'choice') {
             valid(typeof answer.choice === 'string' && labels.includes(answer.choice) &&
                 answer.probabilities[answer.choice] + 1e-6 >= highest, 'Invalid Gemini selected choice.');

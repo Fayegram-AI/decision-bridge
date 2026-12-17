@@ -1,3 +1,4 @@
+import { pageOptions } from '../document-options.mjs';
 /** Native Google wire validation. Media is forwarded, never downloaded or uploaded. */
 import { requireCondition as check } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord } from '../validation.mjs';
@@ -16,19 +17,19 @@ export function validateGeminiContent(part, { instructions = false } = {}) {
     if (part?.type === 'text') return textContent(part);
     check(!instructions && isRecord(part) && Object.hasOwn(GEMINI_MIME_TYPES, part.type),
         'Unsupported Gemini content type.', 'UNSUPPORTED_CAPABILITY');
-    fields(part, ['type', 'data', 'uri', 'mime_type', 'resolution'], ['type', 'mime_type'], 'Gemini media');
+    fields(part, ['type', 'data', 'uri', 'mime_type', 'resolution', ...(part.type === 'document' ? ['processing'] : [])], ['type', 'mime_type'], 'Gemini media');
     check(Object.hasOwn(part, 'data') !== Object.hasOwn(part, 'uri'), 'Gemini media requires exactly one of data or uri.');
     check(GEMINI_MIME_TYPES[part.type].includes(part.mime_type), 'Unsupported Gemini media MIME type.', 'UNSUPPORTED_CAPABILITY');
     if (Object.hasOwn(part, 'data')) base64ByteLength(part.data);
-    else {
-        validateMediaReference(part.uri);
-        const host = new URL(part.uri).hostname.toLowerCase();
-        check(part.type !== 'video' || !/(^|\.)youtube\.com$|(^|\.)youtu\.be$/.test(host),
-            'Gemini Decisions does not support YouTube URLs.', 'UNSUPPORTED_CAPABILITY');
+    else validateMediaReference(part.uri);
+    if (Object.hasOwn(part, 'processing')) {
+        fields(part.processing, ['page_options', 'type'], ['page_options'], 'PDF processing');
+        check(part.processing.type === undefined || part.processing.type === 'static', 'Only static PDF processing is supported.');
+        pageOptions(part.processing.page_options, true);
     }
     if (Object.hasOwn(part, 'resolution')) {
         const allowed = part.type === 'image' ? ['low', 'medium', 'high', 'ultra_high']
-            : part.type === 'video' ? ['low', 'medium', 'high'] : [];
+            : ['video', 'document'].includes(part.type) ? ['low', 'medium', 'high'] : [];
         check(allowed.includes(part.resolution), 'Unsupported Gemini media resolution.', 'UNSUPPORTED_CAPABILITY');
     }
 }

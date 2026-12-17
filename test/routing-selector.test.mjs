@@ -52,10 +52,10 @@ test('routed PDFs reach eligible Cloudflare models and selectors see only docume
             { effect: 'require', when: { modalities: ['document'] }, routes: ['a', 'b', 'openrouter'] },
             { effect: 'require', when: { modalities: ['text'] }, routes: ['extra'] },
         ] }, {
-        a: { model: 'clairic-flash', config: { ...cloudflare, model: '@cf/cloudflare/clairic-flash' } },
-        b: { config: cloudflare },
+        a: { model: 'clairic-flash', config: cloudflare },
+        b: { model: 'clairic', config: cloudflare },
         extra: { config: { ...cloudflare, ai: { run() { assert.fail('Unexpected extra route'); } } } },
-        openrouter: { config: { type: 'openrouter-extraction', model: 'cloudflare/clairic', apiKey: 'fixture',
+        openrouter: { model: 'cloudflare/clairic', config: { type: 'openrouter-extraction', apiKey: 'fixture',
             fetchImpl() { assert.fail('Unexpected OpenRouter dispatch'); } } },
         judge: { provider: judge },
     }));

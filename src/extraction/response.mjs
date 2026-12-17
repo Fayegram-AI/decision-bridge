@@ -1,3 +1,4 @@
+import { verifyCloudflareModel } from '../providers/cloudflare-profile.mjs';
 import { requireCondition as check } from '../errors.mjs';
 import { cloneJson, equalJson, freezeJson, isRecord } from '../validation.mjs';
 
@@ -53,6 +54,7 @@ export function validateExtractionResponse(input, request, { openRouter = false 
     const invalid = (condition, message) => check(condition, message, 'INVALID_RESPONSE');
     invalid(isRecord(data) && typeof data.model === 'string' && data.model.trim() && isRecord(data.answers) &&
         (typeof data.truncated === 'boolean' || openRouter && data.truncated === undefined) && isRecord(data.usage), 'Invalid extraction response.');
+    if (!openRouter) verifyCloudflareModel(request.model, data.model);
     invalid(Object.keys(data.answers).length === Object.keys(request.fields).length, 'Extraction answer count mismatch.');
     invalid(data.state_text === undefined || typeof data.state_text === 'string' || openRouter && data.state_text === null, 'Invalid returned state text.');
     for (const key of ['input_tokens', 'output_tokens', 'state_tokens', 'image_tokens', 'schema_tokens', 'passes']) {

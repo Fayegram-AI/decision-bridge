@@ -1,3 +1,4 @@
+import { pageOptions } from './document-options.mjs';
 import { requireCondition as check } from './errors.mjs';
 import { embeddedDataUrl } from './embedded.mjs';
 import { isRecord } from './validation.mjs';
@@ -60,9 +61,10 @@ export function validateOrderedInput(input, { question = false } = {}) {
         const cacheFields = question ? [] : ['promptCacheBreakpoint'];
         const fields = part.type === 'text' ? ['type', 'text', ...cacheFields] : part.type === 'image'
             ? ['type', 'dataUrl', 'url', 'detail', ...(!question ? ['mimeType', 'resolution'] : []), ...cacheFields]
-            : part.type === 'json' ? ['type', 'data'] : ['type', 'dataUrl', 'url', ...(part.type === 'document' ? [] : ['mimeType']),
+            : part.type === 'json' ? ['type', 'data'] : ['type', 'dataUrl', 'url', ...(part.type === 'document' ? ['resolution', 'pageOptions'] : ['mimeType']),
                 ...(part.type === 'video' && !question ? ['resolution'] : [])];
         check(Object.keys(part).every(key => fields.includes(key)), 'Unknown input part field.');
+        if (Object.hasOwn(part, 'pageOptions')) pageOptions(part.pageOptions);
         if (Object.hasOwn(part, 'resolution')) {
             const values = part.type === 'image' ? ['low', 'medium', 'high', 'ultra_high'] : ['low', 'medium', 'high'];
             check(values.includes(part.resolution), 'Unsupported media resolution.');

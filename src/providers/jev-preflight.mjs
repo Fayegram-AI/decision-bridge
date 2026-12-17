@@ -1,10 +1,11 @@
 // Shared pure preflight keeps offline validation and inference on the same path.
+import { canonical } from '../model-selection.mjs';
 import { requireCondition as check } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord, validateRequest } from '../validation.mjs';
 import { assertCapabilities, builtInCapabilities } from '../capabilities.mjs';
 import { embeddedDataUrl } from '../embedded.mjs';
 import { serializeRequestBody } from '../transport.mjs';
-import { jevDangerZone, jevRequestLimit } from './jev-profile.mjs';
+import { JEV_DEFAULT_MODEL, jevDangerZone, jevRequestLimit } from './jev-profile.mjs';
 import { validateJevAssets } from './jev-images.mjs';
 
 /** Convert ordered parts to an ordered state array, without altering question text. */
@@ -37,10 +38,10 @@ export function prepareJevDecision(input, options = {}) {
     check(isRecord(snapshot) && Object.keys(snapshot).every(key => ['model', 'state', 'questions', 'assets'].includes(key)),
         'Jev native requests require state, questions, optional model and assets.');
     const { assets, ...common } = snapshot;
-    const request = validateRequest(common, options.model ?? 'jev-latest');
+    const request = validateRequest(common, options.model ?? JEV_DEFAULT_MODEL);
     const dangerZone = jevDangerZone(options.dangerZone);
     assertCapabilities(request, builtInCapabilities('jev', request.model, { dangerZone }));
-    const native = { ...request, ...(assets === undefined ? {} : { assets }) };
+    const native = { ...request, model: canonical('jev', request.model), ...(assets === undefined ? {} : { assets }) };
     serializeRequestBody(native, jevRequestLimit(options.maxRequestBytes));
     const imageCount = validateJevAssets(native);
     if (imageCount) check(dangerZone.images, 'Enable Jev dangerZone.images to send images.', 'UNSUPPORTED_CAPABILITY');
@@ -52,7 +53,7 @@ export function prepareJevDecision(input, options = {}) {
 }
 
 export function prepareCommonJevDecision(input, options = {}) {
-    const request = validateRequest(input, options.model ?? 'jev-latest');
+    const request = validateRequest(input, options.model ?? JEV_DEFAULT_MODEL);
     assertCapabilities(request, builtInCapabilities('jev', request.model, { dangerZone: jevDangerZone(options.dangerZone) }));
     const { native } = prepareJevDecision(encodeJevDecision(request), options);
     return { request: freezeJson(request), native };

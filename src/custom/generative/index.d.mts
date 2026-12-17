@@ -1,9 +1,10 @@
+import type { ModelPolicy } from '../../index.mjs';
 import type { Provider, TransportOptions, JsonValue, State, Questions, EvaluationRequest, ProviderCallOptions, ProviderResult, Capabilities, ModelList, ResolvedRequest, Usage } from '../../index.mjs';
 
 export interface GenerativeProvider extends Provider { readonly kind: 'generative'; }
 export type GenerativeProviderDefinition = Omit<Provider, 'kind' | 'probabilitySource'> & { readonly probabilitySource?: 'elicited' };
 export function defineGenerativeProvider(definition: GenerativeProviderDefinition): GenerativeProvider;
-export interface OpenAICompatibleOptions extends TransportOptions {
+export interface OpenAICompatibleOptions extends TransportOptions, ModelPolicy {
   /** Null explicitly disables authentication for loopback endpoints only. */
   apiKey?: string | null; model?: string; baseURL?: string;
   responseFormat?: 'json_schema' | 'json_object' | 'text';
@@ -11,7 +12,7 @@ export interface OpenAICompatibleOptions extends TransportOptions {
   maxTokens?: number; parameters?: Readonly<Record<string, JsonValue>>;
 }
 export interface OpenRouterOptions extends Omit<OpenAICompatibleOptions, 'baseURL' | 'apiKey'> { apiKey?: string; }
-export interface AnthropicOptions extends TransportOptions {
+export interface AnthropicOptions extends TransportOptions, ModelPolicy {
   apiKey?: string; model?: string; baseURL?: string; workspaceId?: string; maxTokens?: number;
   /** Omitted format selects JSON for known forced-tool-incompatible models, otherwise tool. */
   responseFormat?: 'tool' | 'json_schema'; apiVersion?: '2023-06-01' | '2026-10-21';

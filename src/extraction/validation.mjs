@@ -3,18 +3,12 @@ import { cloneJson, freezeJson, isRecord } from '../validation.mjs';
 import { serializeRequestBody } from '../transport.mjs';
 import { optionsObject } from '../options.mjs';
 import { cloudflareBindingBody } from '../providers/cloudflare-preflight.mjs';
-import { cloudflareGateway, validateCloudflareLimits } from '../providers/cloudflare-profile.mjs';
+import { extractionModel, cloudflareGateway, validateCloudflareLimits } from '../providers/cloudflare-profile.mjs';
 import { extractionRequestLimit, validateExtractionMedia } from './cloudflare-media.mjs';
 import { validateClairicDispatch, validateExtractionField, isExtractionDate } from './fields.mjs';
 
 const own = (value, key) => Object.hasOwn(value, key);
-export const CLOUDFLARE_EXTRACTION_MODELS = Object.freeze(['clairic', 'clairic-flash']);
-
-export function extractionModel(value = 'clairic') {
-    const model = CLOUDFLARE_EXTRACTION_MODELS.find(name => value === name || value === '@cf/cloudflare/' + name);
-    check(model !== undefined, 'Unsupported extraction model.', 'UNSUPPORTED_CAPABILITY');
-    return model;
-}
+export { extractionModel, CLOUDFLARE_EXTRACTION_MODELS } from '../providers/cloudflare-profile.mjs';
 
 /** Structural validation is independent of route model and transport policy. */
 export function validateExtractionStructure(input, { deferMedia = false, allowDocuments = true, ...fieldOptions } = {}) {
@@ -58,6 +52,8 @@ export function cloudflareExtractionSnapshot(input, model, { replay = false } = 
 export function validateExtractionRequest(input, options = {}) {
     const settings = optionsObject(options, ['model', 'transport', 'gateway', 'maxRequestBytes', 'maxRetries', 'rejectIfBusy'], 'Extraction validation options');
     const request = cloudflareExtractionSnapshot(input, settings.model);
+    check(settings.model === undefined || extractionModel(settings.model) === request.model,
+        'Explicit extraction model selections conflict.');
     const inference = request.options ?? {};
     const transport = settings.transport === undefined ? 'rest' : settings.transport;
     check(['rest', 'binding'].includes(transport), 'Unknown Cloudflare transport.', 'CONFIGURATION_ERROR');

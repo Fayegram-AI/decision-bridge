@@ -1,3 +1,4 @@
+import type { ModelMetadata } from './index.mjs';
 /** Native OpenAI Decisions types, separate from the common bridge contract. */
 import type { JsonValue } from './index.mjs';
 export type DecisionJsonData = { readonly [key: string]: JsonValue } | readonly { readonly [key: string]: JsonValue }[];
@@ -78,7 +79,7 @@ export interface TransportMetadata {
     readonly attempts: number; readonly durationMs: number; readonly requestId?: string;
 }
 /** Selected model, resolved outgoing ID, and transport diagnostics for native calls. */
-export interface OpenAIDecisionsTransportMetadata extends TransportMetadata {
+export interface OpenAIDecisionsTransportMetadata extends TransportMetadata, ModelMetadata {
     readonly requestedModel: string;
     readonly resolvedModel: string;
 }

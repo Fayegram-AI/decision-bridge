@@ -1,6 +1,5 @@
 {
     "schemaVersion": 1,
     "provider": "openai-decisions",
-    "model": "default",
     "maxRetries": 0
 }

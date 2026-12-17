@@ -101,6 +101,9 @@ export interface ExtractionResponse<F extends ExtractionFields = ExtractionField
         readonly image_tokens?: number; readonly schema_tokens?: number; readonly passes?: number; readonly [key: string]: unknown };
     readonly [key: string]: unknown;
 }
+/** Historical envelopes can lack the selection origin added in 0.1.11. */
+export type SavedExtractionResult<T> = T extends { readonly meta: infer M }
+    ? Omit<T, 'meta'> & { readonly meta: Omit<M, 'modelOrigin'> & { readonly modelOrigin?: import('../index.mjs').ModelOrigin } } : T;
 export interface ExtractionResult<F extends ExtractionFields = ExtractionFields> {
     readonly extraction: ExtractionResponse<F>;
     readonly meta: CloudflareTransportMetadata & { readonly provider: 'cloudflare-extraction'; readonly requestedModel: string; readonly resolvedModel: string };
@@ -111,7 +114,7 @@ export interface CloudflareExtractionBinding {
             readonly gateway?: CloudflareBindingGatewayOptions }): Promise<unknown>;
 }
 type Settings = { model?: CloudflareExtractionModelSelector; rejectIfBusy?: boolean; gateway?: CloudflareGatewayOptions };
-export type CloudflareExtractionOptions = Settings & (
+export type CloudflareExtractionOptions = import('../index.mjs').ModelPolicy & Settings & (
     | (TransportOptions & { transport?: 'rest'; accountId?: string; apiKey?: string; baseURL?: string; ai?: never })
     | (Omit<TransportOptions, 'fetchImpl'> & { transport: 'binding'; ai: CloudflareExtractionBinding;
         accountId?: never; apiKey?: never; baseURL?: never; fetchImpl?: never }));
@@ -125,7 +128,7 @@ export class CloudflareExtractionProvider {
     constructor(options?: CloudflareExtractionOptions);
     validate<const F extends ExtractionFields>(request: ExtractionRequest<F>): ExtractionRequest<F> & { readonly model: CloudflareExtractionModel };
     extract<const F extends ExtractionFields>(request: ExtractionRequest<F>, options?: ProviderCallOptions): Promise<ExtractionResult<F>>;
-    validateResult<const F extends ExtractionFields>(result: unknown, request: ExtractionSnapshotRequest<F>): ExtractionResult<F>;
+    validateResult<const F extends ExtractionFields>(result: unknown, request: ExtractionSnapshotRequest<F>): SavedExtractionResult<ExtractionResult<F>>;
 }
 export type CommonExtractionRequest<F extends ExtractionFields = ExtractionFields> = Omit<ExtractionSnapshotRequest<F>, 'model'> & { readonly model?: string };
 export type OpenRouterCommonExtractionRequest<F extends OpenRouterExtractionFields = OpenRouterExtractionFields> =
@@ -135,9 +138,10 @@ export type OpenRouterCommonExtractionRequest<F extends OpenRouterExtractionFiel
         readonly images?: readonly (string | { readonly content_type: string; readonly base64: string; readonly rotation?: never })[] };
 export interface ExtractionProvider<R = CommonExtractionRequest, T = AnyExtractionResult> {
     readonly name: string; readonly kind: 'extraction'; readonly defaultModel?: string;
+    readonly fallbackModel?: string; readonly allowModelFallback?: boolean;
     validate(request: R): R & { readonly model: string };
     extract(request: R, options?: ProviderCallOptions): Promise<T>;
-    validateResult(result: unknown, request: R): T;
+    validateResult(result: unknown, request: R): SavedExtractionResult<T>;
 }
 export type OpenRouterExtractionOptions = import('../openrouter.mjs').OpenRouterNativeOptions;
 export type OpenRouterExtractionAsset = { readonly type?: 'image'; readonly format: 'png' | 'jpg' | 'jpeg' | 'webp'; readonly data_base64: string }
@@ -179,12 +183,13 @@ export class OpenRouterExtractionProvider implements ExtractionProvider<OpenRout
     listModels(options?: ProviderCallOptions): Promise<ModelList & Readonly<Record<string, unknown>>>;
     validate<const F extends OpenRouterExtractionFields>(request: OpenRouterCommonExtractionRequest<F>): OpenRouterCommonExtractionRequest<F> & { readonly model: string };
     extract<const F extends OpenRouterExtractionFields>(request: OpenRouterCommonExtractionRequest<F>, options?: ProviderCallOptions): Promise<OpenRouterExtractionResult<F>>;
-    validateResult<const F extends OpenRouterExtractionFields>(result: unknown, request: OpenRouterCommonExtractionRequest<F>): OpenRouterExtractionResult<F>;
+    validateResult<const F extends OpenRouterExtractionFields>(result: unknown, request: OpenRouterCommonExtractionRequest<F>): SavedExtractionResult<OpenRouterExtractionResult<F>>;
     createExtraction<const F extends OpenRouterExtractionFields>(request: OpenRouterExtractionRequest<F>, options?: ProviderCallOptions): Promise<OpenRouterExtractionResult<F>>;
 }
-export type ExtractionProviderConfig = ({ type: 'cloudflare-extraction' } & CloudflareExtractionOptions)
+export type InferredExtraction = CloudflareExtractionOptions & { type?: never; model: CloudflareExtractionModelSelector };
+export type ExtractionProviderConfig = InferredExtraction | ({ type: 'cloudflare-extraction' } & CloudflareExtractionOptions)
     | ({ type: 'openrouter-extraction' } & OpenRouterExtractionOptions);
-export function createExtractionProvider(options: { type: 'cloudflare-extraction' } & CloudflareExtractionOptions): CloudflareExtractionProvider;
+export function createExtractionProvider(options: InferredExtraction | { type: 'cloudflare-extraction' } & CloudflareExtractionOptions): CloudflareExtractionProvider;
 export function createExtractionProvider(options: { type: 'openrouter-extraction' } & OpenRouterExtractionOptions): OpenRouterExtractionProvider;
 export function createExtractionProvider(options: ExtractionProviderConfig): CloudflareExtractionProvider | OpenRouterExtractionProvider;
 

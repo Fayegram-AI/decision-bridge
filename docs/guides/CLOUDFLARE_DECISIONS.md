@@ -1,7 +1,7 @@
 # Cloudflare Clef decisions
 
-Use `cloudflare-decisions` for hosted inference with `clef` (the default), `clef-flash`,
-or `clef-omni`. All three support common bridge requests and the dedicated native API.
+Use `cloudflare-decisions` for hosted inference with `clef-2` (the default),
+`clef`, `clef-flash` or `clef-omni`. All support common and native requests.
 Each accepts its full `@cf/cloudflare/<model>` alias. The provider resolves short and
 full model names to the matching endpoint and input selector. See the
 [model selector inventory](../../README.md#model-selectors) for supported short
@@ -9,6 +9,7 @@ selectors and full forms.
 
 | Model | Hosted context, in tokens | Default client request budget | Media |
 | --- | ---: | ---: | --- |
+| Clef 2 | 65,536 | 24 MiB | Images |
 | Clef | 65,536 | 13 MiB | Images |
 | Clef-flash | 24,576 | 13 MiB | Images |
 | Clef-omni | 64,000 | 36 MiB | Images, audio, video |
@@ -97,7 +98,7 @@ const { decision, meta } = await provider.createDecision({
 console.log(decision.answers, meta.requestId);
 ```
 
-The SDK supplies an omitted model from the provider default. Explicit `null`
+An omitted model uses the provider binding or the Clef 2 default. Explicit `null`
 model or execution options are invalid and fail before dispatch. Native questions
 use `criteria`; common typed `options` and labelled `levels` are available through
 `bridge.evaluate()`. Results preserve native probabilities, confidence, model,
@@ -108,7 +109,7 @@ extensions and the bridge's separate total deadline.
 
 ## Embedded images and limits
 
-Clef accepts embedded PNG, JPEG, or WebP images; the service owns count admission. Native `images` entries
+Clef models accept embedded PNG, JPEG or WebP images. Native `images` entries
 can be base64 data URLs or `{ content_type, base64 }` objects. Remote URLs are
 rejected. Common ordered input places all images before all text:
 
@@ -130,13 +131,14 @@ Text parts concatenate exactly, without inserted separators. Image detail can be
 omitted, `null`, or `auto`; explicit `low`, `high`, and `original` are unsupported.
 Safety identifiers are unsupported by this provider.
 
-Before sending a request, the SDK checks image representation, base64 encoding, positive
-dimensions and container structure. Cloudflare checks its limits on question and media
-counts, decoded sizes, dimensions, duration and model context. Local header checks do
-not fully decode media; Cloudflare can still reject it.
+The SDK checks base64 encoding, image headers, dimensions and container structure.
+Clef 2 accepts up to 64 questions with IDs up to 100 characters, 2–255 options
+per choice and 2–10 levels per score. It accepts up to 32 embedded images
+totaling at most 16 MiB of decoded data. These limits are specific to Clef 2.
+Cloudflare also checks the media and the context available to the model.
 
-Client request budgets default to 13 MiB for Clef/Clef-flash and 36 MiB for Omni.
-An explicit `maxRequestBytes` overrides either default through the shared 64 MiB
+The table above lists default request budgets. An explicit `maxRequestBytes`
+changes the serialized JSON budget for all selected models up to the 64 MiB
 client ceiling. Binding envelope overhead counts toward that budget. Response
 budgets remain separate. No automatic resizing, splitting or truncation occurs.
 
@@ -192,7 +194,7 @@ Native media entries accept data URLs or `{ content_type, base64 }` objects.
 Audio supports WAV (`audio/wav`, alias `audio/x-wav`) and MP3 (`audio/mpeg`, alias
 `audio/mp3`). Video supports MP4 (`video/mp4`) and WebM (`video/webm`). Common
 audio/video parts accept only `type` and `dataUrl`; remote URLs, paths, image
-detail, and caller-provided durations are rejected. Clef and Clef-flash reject
+detail, and caller-provided durations are rejected. Clef, Clef 2 and Clef-flash reject
 audio/video before dispatch. For audio/video through OpenRouter, use the
 [OpenRouter ordered-input format](OPENROUTER_NATIVE.md#common-media-and-capability-profiles).
 
@@ -229,12 +231,12 @@ safe public errors, including response validation and body-reading failures. See
 
 The example handles model calls. Your application must check caller permissions and
 limit the incoming HTTP body to a size appropriate for the selected model before parsing
-JSON: 13 MiB for Clef/Clef-flash, or the configured Omni budget (36 MiB by default). SDK
+JSON. The default budgets are 24 MiB for Clef 2, 13 MiB for Clef/Clef-flash and 36 MiB for Omni. SDK
 preflight validates the parsed decision request; it cannot bound the HTTP body already
 consumed by `request.json()` or authorize callers.
 
 REST is the ordinary account-ID/token API path. Workers binding and Gateway are
-optional, supported inference paths for all three models. Use your Worker's configured
+optional inference paths for all four models. Use your Worker's configured
 AI binding for binding transport and a Gateway in the same account for Gateway
 routing; the bridge does not create or deploy those resources.
 
@@ -326,8 +328,8 @@ for Clef REST. The CLI uses REST; enabled busy mode requires the SDK binding pat
 
 Cloudflare single JSON input and individual JSONL records are read within a
 64 MiB cap, then the same model-specific SDK preflight applies. This supports
-request-level model overrides and mixed-model batches. JSONL retains its 64 MiB
-total cap. No separate media-upload flags are needed; use embedded input parts
+request-level selections and mixed-model batches. The [JSONL input limit](../reference/CLI.md#io-and-resource-limits)
+allows two additional bytes for a final CRLF. Use embedded input parts
 or native arrays in JSON. [Routing registries](ROUTING.md#cli-registry-configuration)
 accept common requests; use a single-provider profile for native requests.
 `models` is unsupported.
@@ -336,6 +338,7 @@ validates incrementally. Neither uses Cloudflare's asynchronous batch service.
 
 ## Official references
 
+- [Clef 2](https://developers.cloudflare.com/workers-ai/models/clef-2/) and its [input schema](https://developers.cloudflare.com/workers-ai/models/clef-2/schema-input.json)
 - [Clef](https://developers.cloudflare.com/workers-ai/models/clef/), [Clef-flash](https://developers.cloudflare.com/workers-ai/models/clef-flash/), and [Clef-omni](https://developers.cloudflare.com/workers-ai/models/clef-omni/)
 - [Omni input schema](https://developers.cloudflare.com/workers-ai/models/clef-omni/schema-input.json) and [output schema](https://developers.cloudflare.com/workers-ai/models/clef-omni/schema-output.json)
 - [Input schema](https://developers.cloudflare.com/workers-ai/models/clef/schema-input.json) and [output schema](https://developers.cloudflare.com/workers-ai/models/clef/schema-output.json)

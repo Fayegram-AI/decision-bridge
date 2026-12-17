@@ -6,7 +6,7 @@ import { createBridge, createProvider, choice, noul, score, scoreLevels, evaluat
 import { fixture, image, native, cloudflareResponse, json } from './cloudflare-fixtures.mjs';
 import { media } from './media-fixtures.mjs';
 
-for (const model of ['clef', 'clef-flash', 'clef-omni', '@cf/cloudflare/clef', '@cf/cloudflare/clef-flash', '@cf/cloudflare/clef-omni']) {
+for (const model of ['clef-2', '@cf/cloudflare/clef-2', 'clef', 'clef-flash', 'clef-omni', '@cf/cloudflare/clef', '@cf/cloudflare/clef-flash', '@cf/cloudflare/clef-omni']) {
     test('Cloudflare model routing and native response: ' + model, async () => {
         const { provider, requests } = fixture({ model });
         const { decision, meta } = await provider.createDecision(native);
@@ -14,7 +14,7 @@ for (const model of ['clef', 'clef-flash', 'clef-omni', '@cf/cloudflare/clef', '
         assert.equal(requests[0].url, 'https://api.cloudflare.com/client/v4/accounts/fixture-account/ai/run/@cf/cloudflare/' + short);
         assert.equal(requests[0].request.model, short);
         assert.equal(requests[0].init.headers.authorization, 'Bearer fixture-key');
-        assert.equal(requests[0].init.redirect, 'error');
+        assert.equal(requests[0].init.redirect, 'manual');
         assert.equal(decision.model, short);
         assert.equal(decision.answers.q.noul, 0.7);
         assert.equal(meta.requestId, 'fixture-request-id');
@@ -180,9 +180,9 @@ const { CloudflareDecisionsProvider } = await import(${JSON.stringify(entry)});
 let called = false;
 const provider = new CloudflareDecisionsProvider({ fetchImpl: async (url, init) => {
     called = true;
-    assert.equal(new URL(url).pathname, '/client/v4/accounts/ambient-account/ai/run/@cf/cloudflare/clef');
+    assert.equal(new URL(url).pathname, '/client/v4/accounts/ambient-account/ai/run/@cf/cloudflare/clef-2');
     assert.equal(init.headers.authorization, 'Bearer ambient-fixture-key');
-    return Response.json({ success: true, result: { model: 'clef',
+    return Response.json({ success: true, result: { model: 'clef-2',
         answers: { q: { type: 'noul', noul: 0.7 } }, usage: { input_tokens: 1, output_tokens: 0 } } });
 } });
 await provider.createDecision({ state: '', questions: { q: { type: 'noul', instructions: 'True?' } } });
@@ -205,7 +205,7 @@ test('Cloudflare SDK imports and evaluates without a Node process global', () =>
 delete globalThis.process;
 const { createBridge, CloudflareDecisionsProvider, noul } = await import(${JSON.stringify(entry)});
 const input = { state: '', questions: { q: noul('True?') } };
-const response = { model: 'clef', answers: { q: { type: 'noul', noul: 0.7 } },
+const response = { model: 'clef-2', answers: { q: { type: 'noul', noul: 0.7 } },
     usage: { input_tokens: 1, output_tokens: 0 } };
 const rest = new CloudflareDecisionsProvider({ accountId: 'fixture', apiKey: 'fixture', fetchImpl: async () =>
     Response.json({ result: response, success: true }) });
@@ -220,4 +220,34 @@ assert.equal((await createBridge({ provider: omni }).evaluate({ input: [{ type: 
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: cleanEnv(),
         encoding: 'utf8', timeout: 10000 });
     assert.equal(result.status, 0, result.stderr);
+});
+
+test('Clef 2 enforces its own image, question and rubric limits on overrides', async () => {
+    const { provider, bridge, requests } = fixture();
+    const model = 'clef-2';
+    const input = Array.from({ length: 32 }, () => ({ type: 'image', dataUrl: image }));
+    assert.equal((await bridge.evaluate({ model, input, questions: native.questions })).model, model);
+    assert.equal(requests[0].request.images.length, 32);
+    assert.equal(provider.getCapabilities(model).maxScoreLevels, 10);
+    const questions = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [i, native.questions.q]));
+    for (const extra of [{ images: Array(33).fill(image) }, { questions },
+        { questions: { q: score('Rate', Array(11).fill('level')) } },
+        { questions: { ['q'.repeat(101)]: native.questions.q } }]) {
+        await assert.rejects(provider.createDecision({ ...native, model, ...extra }), { code: 'VALIDATION_ERROR' });
+    }
+    const png = Buffer.from(image.split(',')[1], 'base64');
+    const large = 'data:image/png;base64,' + Buffer.concat([png], 1024 * 1024 + 1).toString('base64');
+    await assert.rejects(provider.createDecision({ ...native, model, images: Array(16).fill(large) }), { code: 'REQUEST_TOO_LARGE' });
+    assert.equal(requests.length, 1);
+});
+
+test('native Clef rejects common-only question shapes before REST dispatch', async () => {
+    const { provider, requests } = fixture();
+    for (const model of ['clef', 'clef-2', 'clef-flash', 'clef-omni']) {
+        for (const q of [{ type: 'box', instructions: 'Locate it' },
+            { type: 'noul', instructionParts: [{ type: 'text', text: 'Yes?' }] }]) {
+            await assert.rejects(provider.createDecision({ ...native, model, questions: { q } }), { code: 'VALIDATION_ERROR' });
+        }
+    }
+    assert.equal(requests.length, 0);
 });

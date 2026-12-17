@@ -38,8 +38,10 @@ routing makes no selector call. See
 
 Built-in constructors do not forward ambient credentials to unrelated custom
 origins. The CLI requires explicit credential selection for custom URLs. URL
-credentials/query/fragment are rejected; HTTP is limited to loopback and redirects
-are not followed. These controls do not authenticate an arbitrary configured host,
+credentials/query/fragment are rejected and HTTP is limited to loopback. The REST
+transport refuses redirects. A custom [`fetchImpl`](docs/reference/SDK.md#provider-transport-options)
+must preserve the supplied redirect mode to keep requests at the original URL.
+These controls do not authenticate an arbitrary configured host,
 resolve all DNS-rebinding risks, or sandbox untrusted URLs. An embedding server
 must impose its own allowlist and network controls.
 

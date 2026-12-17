@@ -119,8 +119,9 @@ test('CLI providers and routes use loaded aliases while explicit selectors remai
             const backend = await configuredProvider({ config, env });
             await dispatch(config, backend);
             checkCall(config, calls, 'selected-key');
+            const { model, ...connection } = config;
             const routed = routingOptions({ config: { schemaVersion: 2, defaultRoute: 'p',
-                routes: { p: { config, ...(config.preset ? { allowGenerative: true } : {}) } } }, env });
+                routes: { p: { config: connection, model, ...(config.preset ? { allowGenerative: true } : {}) } } }, env });
             if (config.preset) assert.equal(routed.routes.p.ready, true);
             else {
                 assert.equal(routed.routes.p.config.apiKey, 'selected-key');
@@ -152,8 +153,9 @@ test('generated built-in single and routing profiles accept both names without p
         const name = KEY_ENVS[configName(config)];
         for (const routed of [false, true]) {
             const directory = join(cwd, configName(config) + routed);
+            const { model, ...connection } = config;
             if (routed) await initializeRouting(directory, { schemaVersion: 2, defaultRoute: 'p',
-                routes: { p: { config, ...(config.preset ? { allowGenerative: true } : {}) } } }, extracting(config), cwd);
+                routes: { p: { config: connection, model, ...(config.preset ? { allowGenerative: true } : {}) } } }, extracting(config), cwd);
             else await initialize(directory, config, false, cwd);
             const generated = JSON.parse(await readFile(join(directory, 'decision.config.json'), 'utf8'));
             assert.equal((routed ? generated.routes.p.config : generated).apiKeyEnv, undefined);

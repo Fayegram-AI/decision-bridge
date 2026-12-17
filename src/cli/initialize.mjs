@@ -5,7 +5,7 @@ import { validateRequest } from '../validation.mjs';
 import { decisionProfile } from './decisions.mjs';
 import { validateConfig } from './config-validation.mjs';
 import { KEY_ENVS, credentialTemplate, ACCOUNT_ENV_TEMPLATE } from './credentials.mjs';
-import { OPENAI_DEFAULT_MODEL } from '../providers/openai-profile.mjs';
+import { intrinsic } from '../model-selection.mjs';
 import { extractionProfile } from './extractions.mjs';
 
 /** Templates are honest edit points for an unknown protocol, never fake inference. */
@@ -32,7 +32,7 @@ export function createProvider(options = {}) {
 `;
 }
 
-export async function initialize(directory, config, native = false, moduleBase = process.cwd()) {
+export async function initialize(directory, config, native = false, moduleBase = process.cwd(), unbound = false, unified = false) {
     const custom = ['custom-decision', 'custom-generative'].includes(config.provider);
     const generateModule = custom && !config.module && !config.preset;
     const defaultKey = KEY_ENVS[config.preset ?? config.provider];
@@ -41,10 +41,6 @@ export async function initialize(directory, config, native = false, moduleBase =
             ? { apiKeyEnv: defaultKey ?? 'CUSTOM_PROVIDER_API_KEY' } : {}),
         ...(generateModule ? { module: './provider.mjs' } : {}),
         ...(config.module ? { module: resolve(moduleBase, config.module) } : {}),
-        ...(config.provider === 'jev' && config.model === undefined ? { model: 'jev-latest' } : {}),
-        ...(config.provider === 'openai-decisions' && config.model === undefined ? { model: OPENAI_DEFAULT_MODEL } : {}),
-        ...(config.provider === 'gemini-decisions' && config.model === undefined ? { model: 'gemini-decision-1' } : {}),
-        ...(custom && config.model === undefined ? { model: 'YOUR_MODEL' } : {}),
     }, { complete: true });
     const request = config.provider.endsWith('-extraction') ? {
         state: 'Invoice total: 1080 USD. Due date: 2026-11-01.',
@@ -55,19 +51,30 @@ export async function initialize(directory, config, native = false, moduleBase =
                 network: 'A network operation failed.', assertion: 'A test assertion failed.', unknown: 'Insufficient evidence.' } },
         missing_dependency: { type: 'noul', instructions: 'Does this indicate a missing Python package?' },
     } };
-    const profile = decisionProfile(config.provider);
-    const sample = config.provider.endsWith('-extraction') ? (config.provider === 'openrouter-extraction' && !native
-        ? (extractionProfile(config.provider).common(request, { model: template.model }), request)
-        : extractionProfile(config.provider)[native ? 'native' : 'common'](request, { model: template.model }))
-        : native ? profile.native(profile.encode(validateRequest(request, template.model)), profile.options(template)) : request;
+    const profile = decisionProfile(config.provider, config.api);
+    // A transient encoding ID is never serialized as a request or registration binding.
+    const model = template.model ?? intrinsic(config.provider) ?? template.fallbackModel ?? 'example/model';
+    let sample = request;
+    if (unified) {
+        sample = profile.native({ model, state: 'Invoice total 1080 USD', questions: {
+            invoice: { type: 'noul', instructions: 'Is this an invoice?' },
+            total: { type: 'extract_number', instructions: 'Read the total.', criteria: { unit: 'USD' } },
+        } }, profile.options(template), true);
+    } else if (config.provider.endsWith('-extraction')) {
+        const extraction = extractionProfile(config.provider);
+        const prepared = extraction[native ? 'native' : 'common'](request, { ...extraction.options(template), model });
+        if (native || config.provider === 'cloudflare-extraction') sample = prepared;
+    } else if (native) {
+        sample = profile.native(profile.encode(validateRequest(request, model)), profile.options(template));
+    }
     // Generated request files inherit model selection from configuration.
     const generated = { ...sample };
-    if (['openai-decisions', 'gemini-decisions', 'cloudflare-extraction'].includes(config.provider)) delete generated.model;
+    delete generated.model;
     // Generated native defaults must not override the user's configured routing policy.
     if (['openrouter-decisions', 'openrouter-extraction'].includes(config.provider)) delete generated.provider;
     const schema = await readFile(new URL('../../schemas/decision.config.schema.json', import.meta.url), 'utf8');
     const files = {
-        'decision.config.json': JSON.stringify(template, null, 2) + '\n',
+        'decision.config.json': JSON.stringify(unbound ? { ...template, provider: undefined } : template, null, 2) + '\n',
         'decision.config.schema.json': schema,
         'request.json': JSON.stringify(generated, null, 2) + '\n',
         '.env.example': [...credentialTemplate(template),

@@ -69,6 +69,13 @@ export type DecisionVideoResolution = 'low' | 'medium' | 'high';
 export type DecisionImageControls =
     { readonly detail?: 'low' | 'high' | 'auto' | 'original' | null; readonly resolution?: never }
     | { readonly resolution: DecisionImageResolution; readonly detail?: null };
+export type DecisionDocumentResolution = 'low' | 'medium' | 'high';
+export type DecisionPageLayer = 'page_image' | 'page_text';
+export interface DecisionPageOptions {
+    readonly startPage?: number;
+    readonly endPage?: number;
+    readonly contentLayers?: readonly DecisionPageLayer[];
+}
 export type DecisionInputPart = { readonly type: 'text'; readonly text: string;
         readonly promptCacheBreakpoint?: import('./decisions.mjs').DecisionCacheBreakpoint | null }
     | ({ readonly type: 'image';
@@ -79,7 +86,7 @@ export type DecisionInputPart = { readonly type: 'text'; readonly text: string;
     | { readonly type: 'json'; readonly data: DecisionJsonData; readonly promptCacheBreakpoint?: never }
     | ({ readonly type: 'audio' } & DecisionMediaSource)
     | ({ readonly type: 'video'; readonly resolution?: DecisionVideoResolution } & DecisionMediaSource)
-    | ({ readonly type: 'document' } & (
+    | ({ readonly type: 'document'; readonly resolution?: DecisionDocumentResolution; readonly pageOptions?: DecisionPageOptions } & (
         { readonly dataUrl: string; readonly url?: never } | { readonly url: string; readonly dataUrl?: never }));
 export type OrderedInput = readonly DecisionInputPart[];
 /** Content is explicit; legacy instruction arrays always remain JSON values. */
@@ -143,10 +150,20 @@ export interface ProviderResult<Q extends Questions = Questions> {
       readonly geminiDecisions?: import('./gemini-decisions.mjs').GeminiDecisionsMetadata;
       readonly openRouter?: import('./openrouter.mjs').OpenRouterMetadata };
 }
+export type ModelOrigin = 'request' | 'configuration' | 'route' | 'default' | 'user-fallback' | 'environment';
+export interface ModelPolicy { fallbackModel?: string; allowModelFallback?: boolean; }
+export interface ModelMetadata {
+    readonly modelOrigin: ModelOrigin;
+    readonly requestedModel: string;
+    readonly resolvedModel: string;
+    readonly reportedModel?: string;
+    readonly modelSource?: 'reported' | 'requested';
+}
 export interface Metadata {
+  readonly modelOrigin: ModelOrigin; readonly reportedModel?: string;
   readonly provider: string; readonly providerKind: ProviderKind; readonly requestedModel: string;
-  /** Upstream model ID sent after provider selection, when supplied by the provider. */
-  readonly resolvedModel?: string;
+  /** Canonical ID supplied to the provider. */
+  readonly resolvedModel: string;
   readonly probabilitySource: 'native' | 'elicited' | 'unspecified' | (string & {});
   readonly confidenceSource?: 'native' | 'unavailable' | (string & {});
   readonly modelSource?: 'reported' | 'requested';
@@ -173,7 +190,7 @@ export interface ResultValidationOptions extends RequestValidationOptions {
     readonly native?: boolean; readonly nullableUsage?: boolean; readonly probabilityDecimalPlaces?: number;
 }
 export type ProviderKind = 'decision' | 'generative';
-export interface Provider {
+export interface Provider extends Readonly<ModelPolicy> {
   readonly kind: ProviderKind;
   readonly name: string; readonly defaultModel?: string; readonly probabilitySource?: string;
   evaluate(request: ResolvedRequest, options?: ProviderCallOptions): Promise<ProviderResult>;
@@ -192,8 +209,9 @@ export interface Capabilities {
     readonly imageResolutions?: readonly DecisionImageResolution[];
     readonly videoResolutions?: readonly DecisionVideoResolution[];
     readonly documents?: boolean; readonly remoteAudio?: boolean; readonly remoteVideos?: boolean; readonly remoteDocuments?: boolean;
-    /** Accepted inline document MIME types; omitted custom profiles default to PDF. */
-    /** The wildcard MIME range accepts any inline document format. */
+    readonly documentResolutions?: readonly DecisionDocumentResolution[];
+    readonly documentPageOptions?: boolean;
+    /** Custom profiles default to PDF. A wildcard MIME range accepts any inline document format. */
     readonly documentMimeTypes?: readonly string[];
     readonly maxDocuments?: number | null;
     readonly questionContentTypes?: readonly ('text' | 'image' | 'json')[];
@@ -204,6 +222,7 @@ export interface Capabilities {
     readonly maxAudioClips?: number | null; readonly maxVideos?: number | null;
     readonly supported: boolean; readonly orderedInput: boolean; readonly images: boolean;
     readonly typedChoices: boolean; readonly labeledScores: boolean; readonly safetyIdentifier: boolean;
+    readonly maxQuestions?: number | null; readonly maxQuestionIdLength?: number | null;
     readonly maxImages: number | null; readonly maxChoiceOptions: number | null; readonly maxScoreLevels: number | null;
 }
 export interface ExtensionContext {
@@ -223,8 +242,8 @@ export interface TransportOptions {
   timeoutMs?: number; maxRetries?: number; maxRequestBytes?: number; maxResponseBytes?: number;
   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
 }
-export interface JevOptions extends TransportOptions { apiKey?: string; model?: string; baseURL?: string; dangerZone?: JevDangerZone; }
-export interface OpenAIDecisionsOptions extends TransportOptions { apiKey?: string; model?: string; baseURL?: string; }
+export interface JevOptions extends TransportOptions, ModelPolicy { apiKey?: string; model?: string; baseURL?: string; dangerZone?: JevDangerZone; }
+export interface OpenAIDecisionsOptions extends TransportOptions, ModelPolicy { apiKey?: string; model?: string; baseURL?: string; }
 export interface Bridge {
   readonly provider: string; readonly providerKind: ProviderKind; readonly defaultModel?: string;
   evaluate<const Q extends Questions>(request: EvaluationRequest<Q>, options?: CallOptions): Promise<EvaluationResult<Q>>;
@@ -233,8 +252,13 @@ export interface Bridge {
   validate<const Q extends Questions>(request: EvaluationRequest<Q>): ResolvedRequest<Q>;
   validate(request: unknown): ResolvedRequest;
 }
-export type BridgeOptions = { extensions?: readonly Extension[]; timeoutMs?: number; observerTimeoutMs?: number } & (
-  { provider: Provider; jev?: undefined } | { provider?: undefined; jev: JevOptions }
+export type JevModel = 'jev-latest' | 'jev-preview' | `jev-${number}.${number}.${number}`;
+export type OpenAISelector = 'default' | 'luna' | 'gpt-6-luna';
+export type NativeDecisionModel = JevModel | OpenAISelector | import('./cloudflare-decisions.mjs').CloudflareDecisionModel
+    | import('./gemini-decisions.mjs').GeminiDecisionModel;
+export type BridgeOptions = { allowModelFallback?: boolean; extensions?: readonly Extension[]; timeoutMs?: number; observerTimeoutMs?: number } & (
+  { provider: Provider; jev?: undefined; model?: never } | { provider?: undefined; jev: JevOptions; model?: never }
+  | { provider?: never; jev?: never; model: NativeDecisionModel }
 );
 export function createBridge(options: BridgeOptions): Bridge;
 export class JevProvider implements DecisionProvider {
@@ -270,7 +294,8 @@ export class CloudflareDecisionsProvider implements DecisionProvider {
 export type CloudflareDecisionsConfig = { type: 'cloudflare-decisions' } & CloudflareDecisionsOptions;
 export type JevConfig = { type: 'jev' } & JevOptions;
 export { OpenRouterDecisionsProvider } from './openrouter.mjs';
-export type { OpenRouterDecisionsOptions, OpenRouterNativeOptions, OpenRouterPreferences, OpenRouterDecisionRequest,
+export type { OpenRouterUnifiedAnswer, OpenRouterUnifiedQuestion, OpenRouterUnifiedQuestions, OpenRouterUnifiedRequest,
+    OpenRouterUnifiedResponse, OpenRouterUnifiedResult, OpenRouterDecisionsOptions, OpenRouterNativeOptions, OpenRouterPreferences, OpenRouterDecisionRequest,
     OpenRouterDecisionResponse, OpenRouterDecisionQuestions, OpenRouterImageAsset, OpenRouterTransportMetadata } from './openrouter.mjs';
 export type OpenRouterDecisionsConfig = { type: 'openrouter-decisions' } & import('./openrouter.mjs').OpenRouterDecisionsOptions;
 export { GeminiDecisionsProvider } from './gemini-decisions.mjs';
@@ -279,15 +304,22 @@ export type { GeminiDecisionsOptions, GeminiDecisionModel, GeminiDecisionRequest
     GeminiMediaSource, GeminiImageMime, GeminiAudioMime, GeminiVideoMime, GeminiDecisionUsage,
     GeminiNoulAnswer, GeminiChoiceAnswer, GeminiScoreAnswer, GeminiTransportMetadata, GeminiDecisionsMetadata } from './gemini-decisions.mjs';
 export type GeminiDecisionsConfig = { type: 'gemini-decisions' } & import('./gemini-decisions.mjs').GeminiDecisionsOptions;
-export type ProviderConfig = JevConfig | OpenRouterDecisionsConfig | GeminiDecisionsConfig
+export type InferredJev = JevOptions & { type?: never; model: JevModel };
+export type InferredOpenAI = OpenAIDecisionsOptions & { type?: never; model: OpenAISelector };
+export type InferredGemini = import('./gemini-decisions.mjs').GeminiDecisionsOptions &
+    { type?: never; model: import('./gemini-decisions.mjs').GeminiDecisionModel };
+export type InferredCloudflare = CloudflareDecisionsOptions &
+    { type?: never; model: import('./cloudflare-decisions.mjs').CloudflareDecisionModel };
+export type InferredProvider = InferredJev | InferredOpenAI | InferredGemini | InferredCloudflare;
+export type ProviderConfig = InferredProvider | JevConfig | OpenRouterDecisionsConfig | GeminiDecisionsConfig
   | ({ type: 'openai-decisions' } & OpenAIDecisionsOptions)
   | CloudflareDecisionsConfig;
 export type OpenAIDecisionsConfig = { type: 'openai-decisions' } & OpenAIDecisionsOptions;
-export function createProvider(options: JevConfig): JevProvider;
-export function createProvider(options: OpenAIDecisionsConfig): OpenAIDecisionsProvider;
-export function createProvider(options: CloudflareDecisionsConfig): CloudflareDecisionsProvider;
+export function createProvider(options: JevConfig | InferredJev): JevProvider;
+export function createProvider(options: OpenAIDecisionsConfig | InferredOpenAI): OpenAIDecisionsProvider;
+export function createProvider(options: CloudflareDecisionsConfig | InferredCloudflare): CloudflareDecisionsProvider;
 export function createProvider(options: OpenRouterDecisionsConfig): import('./openrouter.mjs').OpenRouterDecisionsProvider;
-export function createProvider(options: GeminiDecisionsConfig): import('./gemini-decisions.mjs').GeminiDecisionsProvider;
+export function createProvider(options: GeminiDecisionsConfig | InferredGemini): import('./gemini-decisions.mjs').GeminiDecisionsProvider;
 export function createProvider(options: ProviderConfig | OpenAIDecisionsConfig): DecisionProvider;
 export function createProvider(options: ProviderConfig): DecisionProvider;
 export function choice<const O extends readonly ChoiceOption[]>(instructions: Instructions, options: O): TypedChoiceQuestion<O>;
@@ -317,12 +349,12 @@ export interface RefusedQuestion { readonly index: number; readonly name: string
 export interface ErrorDetails { code: string; message: string; status?: number; requestId?: string; gatewayLogId?: string; attempts?: number; upstreamCode?: number;
   routing?: import('./routing/index.mjs').RoutingMetadata;
   source?: 'client' | 'provider'; upstreamErrorCode?: string; upstreamErrorType?: string; retryAfterMs?: number; retryable?: boolean;
-    refusedQuestions?: readonly RefusedQuestion[]; usage?: OpenAIDecisionUsage; }
+    acceptedQuestionTypes?: readonly string[]; refusedQuestions?: readonly RefusedQuestion[]; usage?: OpenAIDecisionUsage; }
 export class DecisionError extends Error {
   routing?: import('./routing/index.mjs').RoutingMetadata;
   source?: 'client' | 'provider'; upstreamErrorCode?: string; upstreamErrorType?: string; retryAfterMs?: number; retryable?: boolean;
   code: string; status?: number; requestId?: string; gatewayLogId?: string; attempts?: number; upstreamCode?: number;
-  refusedQuestions?: readonly RefusedQuestion[]; usage?: OpenAIDecisionUsage;
+  acceptedQuestionTypes?: readonly string[]; refusedQuestions?: readonly RefusedQuestion[]; usage?: OpenAIDecisionUsage;
   constructor(message: string, details?: Omit<ErrorDetails, 'code' | 'message'> & { code?: string });
   toJSON(): ErrorDetails;
 }

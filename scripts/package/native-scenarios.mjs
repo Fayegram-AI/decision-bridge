@@ -85,7 +85,7 @@ import { CloudflareDecisionsProvider, createProvider, createBridge, noul } from 
 const common = { state: 'Installed package protocol check', questions: { q: noul('True?') } };
 const response = input => ({ model: input.model, answers: { q: { type: 'noul', noul: 0.7, confidence: { future: true } } },
     usage: { input_tokens: 1, output_tokens: 0 } });
-for (const model of ['clef', 'clef-flash', 'clef-omni']) {
+for (const model of ['clef-2', 'clef', 'clef-flash', 'clef-omni']) {
     const provider = createProvider({ type: 'cloudflare-decisions', accountId: 'fixture-account', apiKey: 'fixture',
         model, fetchImpl: async (url, init) => {
             assert.equal(new URL(url).pathname, '/client/v4/accounts/fixture-account/ai/run/@cf/cloudflare/' + model);
@@ -111,7 +111,7 @@ for (const model of ['clef', 'clef-flash', 'clef-omni']) {
 }
 const bound = new CloudflareDecisionsProvider({ transport: 'binding', rejectIfBusy: true,
     ai: { async run(model, input, options) {
-        assert.equal(model, '@cf/cloudflare/clef');
+        assert.equal(model, '@cf/cloudflare/clef-2');
         assert.equal(input.options, undefined);
         assert.equal(options.returnRawResponse, true);
         assert.equal(options.rejectIfBusy, true);

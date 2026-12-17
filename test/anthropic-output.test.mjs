@@ -17,7 +17,7 @@ test('Anthropic omitted format follows effective models; explicit formats stay e
         'claude-fable-5-2', 'claude-mythos-5-2'];
     for (const model of models.flatMap(id => [id, id + '-20261101'])) {
         let calls = 0;
-        const options = { apiKey: 'fixture', model: 'legacy', fetchImpl: async (_url, init) => {
+        const options = { apiKey: 'fixture', fetchImpl: async (_url, init) => {
             calls++;
             const body = JSON.parse(init.body);
             assert.equal(body.model, model);
@@ -33,7 +33,7 @@ test('Anthropic omitted format follows effective models; explicit formats stay e
         assert.equal(calls, 1);
     }
     for (const model of ['claude-opus-4-6', 'unknown', 'claude-fable-5-20', 'claude-sonnet-5-5-custom']) {
-        const provider = new AnthropicProvider({ apiKey: 'fixture', model: 'claude-sonnet-5-5', fetchImpl: async (_url, init) => {
+        const provider = new AnthropicProvider({ apiKey: 'fixture', fetchImpl: async (_url, init) => {
             assert.equal(JSON.parse(init.body).tool_choice.type, 'tool');
             return Response.json(message('tool'));
         } });

@@ -21,7 +21,7 @@ async function serverFor(t) {
     const server = createServer(async (req, res) => {
         let body = '';
         for await (const chunk of req) body += chunk;
-        assert.match(req.url, /^\/client\/v4\/accounts\/fixture-account\/ai\/run\/@cf\/cloudflare\/clef(?:-flash|-omni)?$/);
+        assert.match(req.url, /^\/client\/v4\/accounts\/fixture-account\/ai\/run\/@cf\/cloudflare\/clef(?:-2|-flash|-omni)?$/);
         assert.equal(req.headers.authorization, 'Bearer fixture-secret');
         const input = JSON.parse(body); bodies.push(input); headers.push(req.headers);
         res.setHeader('content-type', 'application/json');
@@ -62,7 +62,7 @@ test('Cloudflare native initialization produces placeholders and an offline-vali
     const example = await readFile(join(cwd, '.env.example'), 'utf8');
     assert.match(example, /CLOUDFLARE_API_TOKEN=replace_with_/);
     assert.match(example, /CLOUDFLARE_ACCOUNT_ID=replace_with_/);
-    assert.equal(JSON.parse(await readFile(join(cwd, 'request.json'), 'utf8')).model, 'clef-flash');
+    assert.equal(JSON.parse(await readFile(join(cwd, 'request.json'), 'utf8')).model, undefined);
     const result = await invoke(['validate', 'request.json', '--config', 'decision.config.json', '--native'], undefined, { cwd });
     assert.equal(result.code, 0, result.stderr);
 });
@@ -153,7 +153,7 @@ test('Cloudflare configuration precedence and provider switching keep provider f
     assert.equal(switched.config.accountId, undefined);
     assert.equal(switched.config.gateway, undefined);
     assert.equal(switched.config.rejectIfBusy, undefined);
-    assert.equal(switched.config.model, 'default');
+    assert.equal(switched.config.model, undefined);
     await assert.rejects(loadConfig({ env: { DECISION_REJECT_IF_BUSY: 'yes' } }), { code: 'CONFIGURATION_ERROR' });
     const generative = await invoke(['validate', '-', '--provider', 'cloudflare-decisions', '--max-tokens', '100'], native);
     assert.equal(generative.code, 2);
@@ -167,7 +167,7 @@ test('Cloudflare JSON and JSONL accept records above 8 MiB and retain the 13 MiB
     assert.equal(legacy.code, 2);
     assert.equal(JSON.parse(legacy.stderr).error.code, 'INPUT_TOO_LARGE');
     const huge = await invoke(['validate', '-', '--provider', 'cloudflare-decisions'],
-        JSON.stringify({ ...native, state: 'x'.repeat(13 * 1024 * 1024) }));
+        JSON.stringify({ ...native, model: 'clef', state: 'x'.repeat(13 * 1024 * 1024) }));
     assert.equal(huge.code, 2);
     assert.equal(JSON.parse(huge.stderr).error.code, 'REQUEST_TOO_LARGE');
     const { readJsonLines } = await import('../src/cli/io.mjs');
@@ -186,7 +186,7 @@ test('Omni CLI supports offline media, native dispatch, aliases, initialization 
     const cwd = await temporaryWorkspace(t);
     const init = await invoke(['init', '--provider', 'cloudflare-decisions', '--model', '@cf/cloudflare/clef-omni', '--native'], undefined, { cwd });
     assert.equal(init.code, 0, init.stderr);
-    assert.equal(JSON.parse(await readFile(join(cwd, 'request.json'), 'utf8')).model, 'clef-omni');
+    assert.equal(JSON.parse(await readFile(join(cwd, 'request.json'), 'utf8')).model, undefined);
     const { flags, env, bodies } = await serverFor(t);
     for (const [request, args] of [[common, []], [{ ...native, audio: [media.mp3], videos: [media.mp4] }, ['--native', '--model', '@cf/cloudflare/clef-omni']]]) {
         const result = await invoke(['evaluate', '-', ...flags, ...args], request, { env });
@@ -203,7 +203,7 @@ test('Omni CLI supports offline media, native dispatch, aliases, initialization 
     assert.deepEqual(batch.stdout.trim().split('\n').map(JSON.parse).map(row => [row.line, row.ok]), [[1, true], [2, false], [3, true]]);
     const override = await loadConfig({ env: { DECISION_PROVIDER: 'cloudflare-decisions', DECISION_MODEL: 'clef-flash' },
         overrides: { model: '@cf/cloudflare/clef-omni' } });
-    assert.equal(override.config.model, '@cf/cloudflare/clef-omni');
+    assert.equal(override.invocation, '@cf/cloudflare/clef-omni');
 });
 
 test('native null selectors and execution options fail offline before credential resolution', async () => {

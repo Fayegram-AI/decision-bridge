@@ -4,12 +4,13 @@ import { noul, choice, type DecisionError } from '../src/index.mjs';
 
 const router = createDecisionRouter({ defaultRoute: 'auto', routes: {
     auto: { policy: 'deterministic', candidates: ['native'] },
-    native: { config: { type: 'openai-decisions', model: 'luna', apiKey: 'compile-only' } },
+    native: { model: 'luna', config: { type: 'openai-decisions', apiKey: 'compile-only' } },
 }, onAmbiguity: question => ({ action: 'select', route: question.candidates[0]!.id }) });
 const request = { state: 'compile-only', questions: { valid: noul('True?'), route: choice('Choose', { a: null, b: null }) } };
 const defaults = { route: undefined, candidates: undefined, labels: undefined, routingDescription: undefined,
     onAmbiguity: undefined, clarify: undefined, signal: undefined, timeoutMs: undefined };
 const report: RoutingInspection = router.inspect(request, defaults);
+if (report.outcome === 'selected') report.selectedModel.toUpperCase();
 const result = await router.evaluate(request, { route: 'auto', labels: ['priority'] });
 const noun: number = result.answers.valid.noul;
 const label: 'a' | 'b' = result.answers.route.choice;
@@ -75,3 +76,13 @@ if (preparedFieldRows[0]?.ok) {
     void oldBatchAmount;
 }
 void [oldNoul, oldAmount];
+
+createDecisionRouter({ routes: { p: { model: 'clef-flash', config: { accountId: 'fixture', apiKey: 'key' } } }, allowModelFallback: false });
+// @ts-expect-error The concrete route owns the restriction.
+createDecisionRouter({ routes: { p: { config: { type: 'jev', model: 'jev-preview' } } } });
+
+createDecisionRouter({ defaultRoute: 'primary', routes: { primary: { model: 'gemini-decision-2', config: {} } } });
+// @ts-expect-error An inferred connection needs a route model.
+createDecisionRouter({ defaultRoute: 'primary', routes: { primary: { config: {} } } });
+// @ts-expect-error The model belongs on the route.
+createDecisionRouter({ routes: { primary: { config: { type: 'jev', model: 'jev-latest' } } } });

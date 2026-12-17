@@ -2,7 +2,9 @@ import { optionsObject } from './options.mjs';
 import { providerContract, resultProvenance } from './provider-contract.mjs';
 import { VERSION } from './version.mjs';
 import { DecisionError, requireCondition as check } from './errors.mjs';
-import { JevProvider } from './providers/jev.mjs';
+import { JevProvider, createProvider } from './providers/index.mjs';
+import { policyFields, selectModel } from './model-selection.mjs';
+import { forConsumer, markedRequest, remember, selectionFor, clientProfile } from './client-selection.mjs';
 import { cloneJson, freezeJson, isRecord, validateRequest, validateResult } from './validation.mjs';
 import { abortError, deadline, withSignal } from './async.mjs';
 import { assertCapabilities, commonSchemaVersion, providerCapabilities } from './capabilities.mjs';
@@ -16,14 +18,16 @@ const inputMethod = request => ({ state: 'prepareState', input: 'prepareInput', 
 /** Stable interface. Prepare context, evaluate, validate, then observe immutable results. */
 export function createBridge(options) {
     const configured = optionsObject(options,
-        ['provider', 'jev', 'extensions', 'timeoutMs', 'observerTimeoutMs'], 'Bridge options');
+        ['provider', 'jev', 'model', 'allowModelFallback', 'extensions', 'timeoutMs', 'observerTimeoutMs'], 'Bridge options');
     // Inherited fields are not explicit selections; never read inherited selectors.
     const provider = Object.hasOwn(configured, 'provider') ? configured.provider : undefined;
     const jev = Object.hasOwn(configured, 'jev') ? configured.jev : undefined;
-    check((provider !== undefined) !== (jev !== undefined),
-        'Configure exactly one of provider or jev.', 'CONFIGURATION_ERROR');
+    const { model, allowModelFallback } = Object.assign(Object.create(null), configured);
+    policyFields({ allowModelFallback });
+    check([provider, jev, model].filter(value => value !== undefined).length === 1,
+        'Configure exactly one of provider, jev or model.', 'CONFIGURATION_ERROR');
     const { extensions = [], timeoutMs = 60000, observerTimeoutMs = 1000 } = configured;
-  const backend = provider !== undefined ? provider : new JevProvider(jev);
+  const backend = provider !== undefined ? provider : model !== undefined ? createProvider({ model }) : new JevProvider(jev);
   const contract = providerContract(backend);
   for (const ms of [timeoutMs, observerTimeoutMs]) check(Number.isSafeInteger(ms) && ms > 0 && ms <= 2147483647,
     'Bridge timeouts must be positive 32-bit integers.', 'CONFIGURATION_ERROR');
@@ -39,11 +43,13 @@ export function createBridge(options) {
   });
   check(new Set(registered.map(e => e.name)).size === registered.length,
     'Extension names must be unique.', 'CONFIGURATION_ERROR');
+  const policy = { scope: {}, ...(allowModelFallback === undefined ? {} : { allowModelFallback }) };
   function validate(input) {
-    // Read only an own data descriptor to select a trusted profile before snapshotting.
-    const model = Object.getOwnPropertyDescriptor(input ?? {}, 'model')?.value ?? backend.defaultModel ?? '';
-    const capabilities = providerCapabilities(backend, model);
-    const request = validateRequest(input, backend.defaultModel ?? '', { maxJsonNodes: capabilities.maxJsonNodes });
+    input = forConsumer(input, backend, policy.scope);
+    const selection = selectionFor(backend, input, policy);
+    const capabilities = providerCapabilities(backend, selection.resolvedModel);
+    const request = validateRequest(input, selection.model, { maxJsonNodes: capabilities.maxJsonNodes });
+    remember(backend, request, selection);
     assertCapabilities(request, capabilities);
     const method = inputMethod(request);
     for (const extension of registered) {
@@ -62,14 +68,18 @@ export function createBridge(options) {
         throw new DecisionError('Provider request validation failed.', { code: 'PROVIDER_ERROR' });
       }
     }
-    return request;
+    return remember(backend, request, selection, policy.scope);
   }
 
   return Object.freeze({
     provider: contract.name,
     providerKind: contract.kind,
     defaultModel: backend.defaultModel,
-    getCapabilities(model = backend.defaultModel) { return providerCapabilities(backend, model); },
+    getCapabilities(model) {
+        if (model !== undefined) return providerCapabilities(backend, model);
+        const selection = selectModel({ ...clientProfile(backend), ...policy });
+        return providerCapabilities(backend, selection.resolvedModel);
+    },
     validate,
 
     async evaluate(input, callOptions = {}) {
@@ -83,6 +93,7 @@ export function createBridge(options) {
       try {
         budget.throwIfAborted();
         request = validate(input);
+        const selection = selectionFor(backend, request, policy);
         context = Object.freeze({ provider: backend.name, model: request.model,
           questionIds: Object.freeze(Object.keys(request.questions)), signal: budget.signal });
         for (const extension of registered) {
@@ -100,7 +111,7 @@ export function createBridge(options) {
             if (budget.signal.aborted) throw error;
             throw new DecisionError(`Input preparation failed in extension ${extension.name}.`, { code: 'EXTENSION_ERROR' });
           }
-          if (prepared !== undefined) request = validate({ ...request, [field]: prepared });
+          if (prepared !== undefined) request = validate(remember(backend, { ...request, [field]: prepared }, selection));
         }
         budget.throwIfAborted();
         try {
@@ -120,7 +131,7 @@ export function createBridge(options) {
         try {
           response = await withSignal(Promise.resolve().then(() => {
             budget.throwIfAborted();
-            return backend.evaluate(request, { signal: budget.signal });
+            return backend.evaluate(markedRequest(backend, request, selection), { signal: budget.signal });
           }), budget.signal);
         } catch (error) {
           if (error instanceof DecisionError) throw error;
@@ -129,7 +140,8 @@ export function createBridge(options) {
         budget.throwIfAborted();
         response = validateResult(response, request.questions, resultOptions);
         result = freezeJson({ ...response, meta: {
-          ...response.meta, provider: contract.name, providerKind: contract.kind, requestedModel: request.model,
+          ...response.meta, provider: contract.name, providerKind: contract.kind, requestedModel: selection.model,
+          resolvedModel: selection.resolvedModel, modelOrigin: selection.modelOrigin,
           ...resultProvenance(contract, response),
           bridgeVersion: VERSION, schemaVersion: commonSchemaVersion(request),
           totalDurationMs: elapsed(started), observerDurationMs: 0, observerFailures: [],

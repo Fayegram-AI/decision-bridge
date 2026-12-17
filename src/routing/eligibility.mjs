@@ -2,12 +2,13 @@
 import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { freezeJson } from '../validation.mjs';
 import { matches, requestFacts, publicTarget } from './context.mjs';
+import { ambiguousApis, matchesBinding, ownership } from './ownership.mjs';
 import { cooldownKey } from './cooldown.mjs';
 import { preferredCandidates } from './openrouter-catalog.mjs';
 
 const EXCLUSIONS = new Set(['VALIDATION_ERROR', 'UNSUPPORTED_CAPABILITY', 'UNSUPPORTED_OPERATION', 'REQUEST_TOO_LARGE', 'INPUT_TOO_LARGE']);
 
-export function eligible(registry, policy, request, operation, call, cooldowns, { direct, prepared = true } = {}) {
+export function eligible(registry, policy, request, operation, call, cooldowns, { direct, prepared = true, admitted = new Map(), lock } = {}) {
     const facts = requestFacts(request, operation, call.labels);
     let permitted = new Set(direct ? [direct] : policy.candidates);
     if (!direct) {
@@ -16,18 +17,34 @@ export function eligible(registry, policy, request, operation, call, cooldowns, 
             permitted = new Set([...permitted].filter(id => rule.routes.includes(id)));
         }
     }
+    const owns = lock ? target => lock.api === target.api : direct ? () => true : ownership(registry, policy, operation, request.model, permitted);
     const entries = [];
     for (const id of direct ? [direct] : policy.candidates) {
         const target = registry.get(id);
         let status = !target.enabled ? 'disabled' : target.operation !== operation ? 'wrong-operation'
             : !target.isReady() ? 'unavailable' : !permitted.has(id) ? 'constrained' : undefined;
         let code;
+        let modelIssue;
         let retryAt;
+        if (!status && (!owns(target) || !matchesBinding(target, lock?.model ?? request.model) ||
+            !matchesBinding(target, call.invocation) || call.invocation !== undefined && target.type &&
+            target.canonical(call.invocation) !== target.canonical(request.model))) {
+            status = 'unsupported';
+            code = 'UNSUPPORTED_CAPABILITY';
+            modelIssue = !owns(target) ? 'unbound' : target.model !== undefined ? 'conflict' : 'incompatible';
+        }
         if (!status && !prepared) status = 'preparation-required';
         if (!status) {
-            try { status = target.preflight(request) === undefined ? 'provisional' : 'eligible'; }
+            try {
+                const candidate = target.preflight(request, admitted.get(id), lock);
+                if (candidate) admitted.set(id, candidate);
+                status = candidate ? 'eligible' : 'provisional';
+            }
             catch (error) {
-                if (!(error instanceof DecisionError) || !EXCLUSIONS.has(error.code)) throw error;
+                if (!(error instanceof DecisionError)) throw error;
+                if (!EXCLUSIONS.has(error.code)) throw error;
+                if (error.code === 'UNSUPPORTED_CAPABILITY' && target.type === 'custom') modelIssue = 'incompatible';
+                if (error.code === 'VALIDATION_ERROR' && target.resolve(request.model).state === 'missing') modelIssue = 'missing';
                 status = 'unsupported'; code = error.code;
             }
         }
@@ -36,13 +53,15 @@ export function eligible(registry, policy, request, operation, call, cooldowns, 
         if (!direct && ['eligible', 'provisional', 'preparation-required'].includes(status) && expires > Date.now()) {
             status = 'cooldown'; retryAt = expires;
         }
+        const selection = admitted.get(id)?.selection;
         entries.push({ ...publicTarget(target), status,
+            ...(selection ? { model: selection.model, resolvedModel: selection.resolvedModel, modelOrigin: selection.modelOrigin } : {}),
             ...(status === 'eligible' && target.defersModelSupport ? { modelSupport: 'unverified' } : {}),
-            ...(code ? { code } : {}), ...(retryAt ? { retryAt } : {}) });
+            ...(modelIssue ? { modelIssue } : {}), ...(code ? { code } : {}), ...(retryAt ? { retryAt } : {}) });
     }
     const verified = entries.filter(item => item.status === 'eligible').map(item => item.id);
     const provisional = entries.filter(item => ['provisional', 'preparation-required'].includes(item.status)).map(item => item.id);
-    return { entries, verified, provisional, facts };
+    return { entries, verified, provisional, facts, admitted, apiConflict: ambiguousApis(registry, verified, request) };
 }
 
 export function localChoice(policy, verified, facts) {
@@ -69,7 +88,7 @@ export function selectorReadiness(policy, registry) {
     if (!selector) return { ready: false, reason: 'missing-selector' };
     const target = registry.get(selector.route);
     if (!target.enabled || target.operation !== 'decision' || target.kind !== 'decision' || !target.isReady()) return { ready: false, reason: 'selector-unavailable' };
-    if (target.model === undefined) return { ready: false, reason: 'selector-model-required' };
+    if (target.resolve().state === 'missing') return { ready: false, reason: 'selector-model-required' };
     if (selector.minProbability === undefined || selector.minMargin === undefined) return { ready: false, reason: 'selector-thresholds-required' };
     return { ready: true };
 }
@@ -97,13 +116,13 @@ export function inspection(registry, policy, request, operation, call, cooldowns
     const preferred = preferredCandidates(report);
     const unresolved = report.provisional.length > 0 || discoveryMatters && report.refreshDue;
     const requiresSelector = !direct && policy.policy === 'decision-assisted' && policy.selector?.when === 'multiple' && preferred.length > 1;
-    const choice = unresolved || requiresSelector ? undefined : direct && preferred.length ? { id: direct, method: 'direct' }
+    const choice = unresolved || requiresSelector || report.apiConflict ? undefined : direct && preferred.length ? { id: direct, method: 'direct' }
         : !direct ? localChoice(policy, preferred, report.facts) : undefined;
     const prerequisite = direct ? undefined : selectorReadiness(policy, registry);
     return freezeJson({ operation, requestedRoute, validationScope: needsPrepare || report.provisional.length ? 'structure' : 'provider',
         requiresPreparation: needsPrepare, routes: report.entries, eligible: report.verified, provisional: report.provisional,
         outcome: unresolved ? 'unresolved' : report.verified.length === 0 ? 'impossible' : choice ? 'selected' : 'ambiguous',
-        ...(choice ? { selectedRoute: choice.id, method: choice.method } : {}),
+        ...(choice ? { selectedRoute: choice.id, method: choice.method, selectedModel: report.admitted.get(choice.id).selection.resolvedModel } : {}),
         ...(prerequisite ? { selector: prerequisite, missingUnattendedPrerequisite: policy.policy === 'decision-assisted' && !prerequisite.ready,
             clarificationAvailable: canClarify } : {}) });
 }

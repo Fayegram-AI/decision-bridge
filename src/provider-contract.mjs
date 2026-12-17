@@ -1,9 +1,11 @@
+import { clientProfile } from './client-selection.mjs';
 import { requireCondition as check } from './errors.mjs';
 
 /** Snapshot classification once; response metadata cannot select the provider path. */
 export function providerContract(provider) {
     check(provider && ['decision', 'generative'].includes(provider.kind),
         'A provider must declare kind decision or generative.', 'CONFIGURATION_ERROR');
+    clientProfile(provider);
     check(typeof provider.name === 'string' && provider.name.trim() &&
         (provider.defaultModel === undefined || (typeof provider.defaultModel === 'string' && provider.defaultModel.trim())),
         'A provider requires a name and an optional nonempty defaultModel.', 'CONFIGURATION_ERROR');

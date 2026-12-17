@@ -99,20 +99,26 @@ test('custom module requests obey model precedence independently of factory opti
         await writeFile(join(cwd, 'config.json'), JSON.stringify(config));
         for (const [input, env, flags, expected] of [
             [one, {}, [], 'file-model'],
-            [one, { DECISION_MODEL: 'env-model' }, [], 'env-model'],
-            [{ ...one, model: 'request-model' }, { DECISION_MODEL: 'env-model' }, [], 'request-model'],
-            [{ ...one, model: 'request-model' }, { DECISION_MODEL: 'env-model' }, ['--model', 'flag-model'], 'flag-model'],
+            [one, { DECISION_MODEL: 'env-model' }, [], 'file-model'],
+            [{ ...one, model: 'request-model' }, { DECISION_MODEL: 'env-model' }, [], undefined],
+            [{ ...one, model: 'request-model' }, { DECISION_MODEL: 'env-model' }, ['--model', 'flag-model'], undefined],
         ]) {
             const io = streams(); io.stdin.end(JSON.stringify(input));
-            assert.equal(await runCli(['evaluate', '-', '--config', 'config.json', ...flags], { ...io, cwd, env }), 0, io.error());
+            const code = await runCli(['evaluate', '-', '--config', 'config.json', ...flags], { ...io, cwd, env });
+            if (!expected) {
+                assert.equal(code, 2);
+                assert.match(io.error(), /conflict/);
+                continue;
+            }
+            assert.equal(code, 0, io.error());
             const result = JSON.parse(io.output());
             assert.equal(result.model, expected);
             assert.equal(result.meta.requestedModel, expected);
         }
         const batch = streams();
         batch.stdin.end(JSON.stringify(one) + '\n' + JSON.stringify({ ...one, model: 'record-model' }) + '\n');
-        assert.equal(await runCli(['batch', '-', '--config', 'config.json'], { ...batch, cwd, env: {} }), 0, batch.error());
-        assert.deepEqual(batch.output().trim().split('\n').map(line => JSON.parse(line).result.model), ['file-model', 'record-model']);
+        assert.equal(await runCli(['batch', '-', '--config', 'config.json'], { ...batch, cwd, env: {} }), 1, batch.error());
+        assert.deepEqual(batch.output().trim().split('\n').map(line => JSON.parse(line).result?.model ?? JSON.parse(line).error.code), ['file-model', 'VALIDATION_ERROR']);
         delete config.model;
         await writeFile(join(cwd, 'config.json'), JSON.stringify(config));
         const fallback = streams(); fallback.stdin.end(JSON.stringify(one));

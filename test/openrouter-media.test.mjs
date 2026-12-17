@@ -21,7 +21,7 @@ test('model IDs share the same encoder and do not require discovery', async () =
         const parts = [...input, { type: 'audio', url: 'https://media.example/a.wav', mimeType: 'audio/wav' },
             { type: 'video', url: 'https://media.example/v.mp4', mimeType: 'video/mp4' }];
         const provider = make(model, async (url, init) => {
-            assert.equal(new URL(url).pathname, '/api/alpha/decisions');
+            assert.equal(new URL(url).pathname, '/api/v1/decisions');
             const body = JSON.parse(init.body);
             assert.equal(body.model, model);
             assert.deepEqual(body.state, [{ type: 'image_url', image_url: { url: image } },
@@ -151,12 +151,12 @@ test('routing document eligibility, batches and context preserve MIME while reda
 });
 
 test('Decisions discovery retains catalogue and model metadata through the SDK and CLI', async t => {
-    const card = { id: 'vendor/model', endpoints: ['/api/alpha/decisions'], architecture: { input_modalities: ['text'] }, pricing: { prompt: '1' } };
+    const card = { id: 'vendor/model', endpoints: ['/api/v1/decisions'], architecture: { input_modalities: ['text'] }, pricing: { prompt: '1' } };
     const metadata = { has_more: true, last_id: card.id, catalog_details: { region: 'fixture' } };
     const fetchCatalogue = async url => {
         const params = new URL(url).searchParams;
-        assert.equal(params.get('endpoints'), '/api/alpha/decisions');
-        assert.equal(params.has('output_modalities'), false);
+        assert.equal(params.get('output_modalities'), 'decisions');
+        assert.equal(params.has('endpoints'), false);
         return Response.json({ data: [card], ...metadata });
     };
     const provider = make(card.id, fetchCatalogue, { api: 'decisions' });

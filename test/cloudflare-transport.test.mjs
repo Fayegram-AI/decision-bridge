@@ -21,7 +21,7 @@ test('permanent Cloudflare internal errors override transient HTTP retry status'
 });
 
 test('all REST models omit disabled execution options for common and native requests', async () => {
-    for (const model of ['clef', 'clef-flash', 'clef-omni']) {
+    for (const model of ['clef-2', 'clef', 'clef-flash', 'clef-omni']) {
         const requests = [];
         const fetchImpl = async (_url, init) => {
             const request = JSON.parse(init.body);
@@ -43,7 +43,7 @@ test('all REST models omit disabled execution options for common and native requ
 
 test('enabled REST busy mode fails common/native preflight for every model and alias without dispatch', async () => {
     let calls = 0;
-    for (const short of ['clef', 'clef-flash', 'clef-omni']) for (const model of [short, '@cf/cloudflare/' + short]) {
+    for (const short of ['clef-2', 'clef', 'clef-flash', 'clef-omni']) for (const model of [short, '@cf/cloudflare/' + short]) {
         for (const gateway of [undefined, { id: 'existing' }]) {
             const provider = rest(() => { calls++; throw new Error('Unexpected REST dispatch.'); }, { model, gateway });
             await assert.rejects(provider.createDecision({ ...native, options: { rejectIfBusy: true } }),
@@ -316,7 +316,7 @@ test('bounded readers reject non-byte chunks and use actual byte lengths before 
 test('bounded readers accept Buffer and foreign Uint8Array chunks without reading shadowed getters', async () => {
     let reads = 0;
     for (const transport of ['rest', 'binding']) {
-        const decision = cloudflareResponse({ ...native, model: 'clef' });
+        const decision = cloudflareResponse({ ...native, model: 'clef-2' });
         const encoded = Buffer.from(JSON.stringify(transport === 'rest' ? envelope(decision) : decision));
         for (const chunk of [encoded, runInNewContext('new Uint8Array(' + JSON.stringify([...encoded]) + ')')]) {
             Object.defineProperty(chunk, 'byteLength', { get() { reads++; throw new Error('private length accessor'); } });

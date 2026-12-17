@@ -50,8 +50,11 @@ const historicalForecast = { state: 'invoice', fields: { sales: { type: 'forecas
 // @ts-expect-error New Clairic forecasts require a horizon.
 extractor.extract(historicalForecast);
 declare const savedForecast: unknown;
-extractor.validateResult(savedForecast, historicalForecast);
+const replay = extractor.validateResult(savedForecast, historicalForecast);
+// @ts-expect-error Saved envelopes can predate selection provenance.
+replay.meta.modelOrigin.toUpperCase();
 const extracted = await extractor.extract({ state: '4 USD', fields: { amount: { type: 'number' }, names: { type: 'list', items: 'text' } } });
+extracted.meta.modelOrigin.toUpperCase();
 const amount: number | null = extracted.extraction.answers.amount.value;
 const names: readonly string[] | null = extracted.extraction.answers.names.value;
 const confidence: number | undefined = extracted.extraction.answers.amount.confidence;

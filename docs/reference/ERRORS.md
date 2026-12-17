@@ -35,7 +35,7 @@ and raw response bodies are omitted. Custom providers deliberately constructing
 | `TIMEOUT` | Provider, bridge, preparation, or listing deadline exceeded |
 | `ABORTED` | Caller cancelled; remote work might already have been billed |
 | `INVALID_RESPONSE` | Non-byte chunks, invalid UTF-8/JSON, missing required fields, or invalid known values, answer correlation, distributions or usage; do not trust partial answers |
-| `MODEL_REFUSAL` | Provider declined the evaluation, including explicit Gemini blocked prompt feedback or safety rejection; no result is returned |
+| `MODEL_REFUSAL` | A complete result was refused. OpenRouter unified native calls retain per-question refusals in their answer map. |
 | `TRUNCATED_OUTPUT` | Output/context budget exhausted; revise budget/input explicitly |
 | `EXTENSION_ERROR` | Preparation failed; inference was not issued after that failure |
 | `PROVIDER_ERROR` | Sanitized custom-provider exception |
@@ -90,7 +90,7 @@ The `/routing` API reports these codes:
 | --- | --- |
 | `NO_ELIGIBLE_ROUTE` | No configured candidate can execute the request; inspect enabled state, readiness, capabilities and hard constraints |
 | `ROUTE_UNAVAILABLE` | A direct target is disabled, automatic targets are cooling down, or the selected target became unavailable before dispatch; inspect any `retryAfterMs` hint |
-| `ROUTING_AMBIGUOUS` | Multiple eligible targets remain without an accepted selection; configure preferences, clarification or a decision selector |
+| `ROUTING_AMBIGUOUS` | Select a concrete target or clarify the choice. Multiple OpenRouter API families require an explicit destination or clarification. |
 | `ROUTING_CONTEXT_TOO_LARGE` | Selector context exceeds its configured byte ceiling; shorten `routingDescription` or configure explicit local fallback |
 | `CLARIFICATION_TIMEOUT` | Active clarification exceeded its budget; provide an answer within the budget or use unattended selection |
 

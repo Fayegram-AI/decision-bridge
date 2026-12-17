@@ -2,7 +2,7 @@ import { requireCondition as check } from '../errors.mjs';
 import { JsonTransport, parseBaseURL, validateApiKey } from '../transport.mjs';
 import { JsonResponseTransport } from '../response-transport.mjs';
 import { providerEnvironmentValue } from '../runtime-env.mjs';
-import { cloudflareGatewayHeaders, cloudflareRequestLimit } from './cloudflare-profile.mjs';
+import { CLOUDFLARE_MODELS, cloudflareGatewayHeaders, cloudflareRequestLimit } from './cloudflare-profile.mjs';
 import { cloudflareBindingBody } from './cloudflare-preflight.mjs';
 import { cloudflareError } from './cloudflare-validation.mjs';
 
@@ -23,7 +23,7 @@ export class CloudflareTransport {
     #bindingBody;
 
     constructor(options, { requestLimit = cloudflareRequestLimit, bindingBody = cloudflareBindingBody,
-        models = ['clef', 'clef-omni'] } = {}) {
+        models = Object.keys(CLOUDFLARE_MODELS) } = {}) {
         const { transport = 'rest', accountId, apiKey, baseURL = 'https://api.cloudflare.com',
             ai, gateway, fetchImpl, model: _model, rejectIfBusy: _busy, ...limits } = options;
         this.#kind = transport;

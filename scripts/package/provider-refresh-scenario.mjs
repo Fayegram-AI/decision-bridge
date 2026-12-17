@@ -7,10 +7,12 @@ import { AnthropicProvider } from ${JSON.stringify(name + '/custom/generative')}
 const usage = { input_tokens: 1, output_tokens: 0 };
 const questions = { q: { type: 'noul', instructions: 'True?' } };
 const provider = createProvider({ type: 'openrouter-decisions', model: 'vendor/model', apiKey: 'fixture', fetchImpl: async (url, init) => {
-    assert.equal(url, 'https://openrouter.ai/api/alpha/decisions');
+    assert.equal(url, 'https://openrouter.ai/api/v1/decisions');
     assert.equal(JSON.parse(init.body).provider.allow_fallbacks, false);
     return Response.json({ model: 'served', answers: { q: { type: 'noul', noul: 0.8 } }, usage });
 } });
+const unified = await provider.createUnifiedDecision({ state: 'Evidence', questions });
+assert.equal(unified.decision.answers.q.noul, 0.8);
 assert.equal((await createBridge({ provider }).evaluate({ state: 'Evidence', questions })).meta.probabilitySource, 'native');
 const media = createProvider({ type: 'openrouter-decisions', model: 'vendor/new-media-model', apiKey: 'fixture', fetchImpl: async (_url, init) => {
     assert.equal(JSON.parse(init.body).model, 'vendor/new-media-model');
@@ -22,7 +24,7 @@ const mediaResult = await createBridge({ provider: media }).evaluate({ model: ' 
 assert.equal(mediaResult.meta.schemaVersion, 7);
 assert.equal(mediaResult.meta.openRouter.answers.q.confidence, 0.712345);
 const extraction = createExtractionProvider({ type: 'openrouter-extraction', model: 'vendor/extract', apiKey: 'fixture',
-    fetchImpl: async () => Response.json({ model: 'served', answers: { name: { type: 'text', value: 'Ada' } }, usage, state_text: null }) });
+    fetchImpl: async () => Response.json({ model: 'served', answers: { name: { type: 'extract_text', value: 'Ada' } }, usage, state_text: null }) });
 const request = { model: ' vendor/extract ', state: 'Ada', fields: { name: { type: 'text' } } };
 const validated = extraction.validate(request);
 assert.deepEqual(validated, { ...request, model: 'vendor/extract' });

@@ -1,8 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { parseEnv } from 'node:util';
-import { OPENAI_DEFAULT_MODEL } from '../providers/openai-profile.mjs';
-import { GEMINI_MODEL } from '../providers/gemini-profile.mjs';
+import { ownerOf } from '../model-selection.mjs';
 import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { validateConfig, NUMERIC, PROVIDER_FIELDS } from './config-validation.mjs';
 import { jevDangerZone } from '../providers/jev-profile.mjs';
@@ -10,7 +9,7 @@ export { validateConfig } from './config-validation.mjs';
 export { configuredProvider } from './provider-loader.mjs';
 
 const ENV_FIELDS = {
-    DECISION_PROVIDER: 'provider', DECISION_PRESET: 'preset', DECISION_MODEL: 'model', DECISION_BASE_URL: 'baseURL',
+    DECISION_PROVIDER: 'provider', DECISION_PRESET: 'preset', DECISION_BASE_URL: 'baseURL',
     DECISION_API_KEY_ENV: 'apiKeyEnv', DECISION_TIMEOUT_MS: 'timeoutMs',
     DECISION_MAX_RETRIES: 'maxRetries', DECISION_RESPONSE_FORMAT: 'responseFormat',
     DECISION_ANTHROPIC_API_VERSION: 'apiVersion', DECISION_ANTHROPIC_WORKSPACE_ID: 'workspaceId',
@@ -52,11 +51,12 @@ export async function loadConfig({ configPath, envFile, overrides = {}, cwd = pr
     fileConfig = validateConfig(fileConfig);
     moduleBase = dirname(path);
   }
+  const { model: invocation, ...flags } = overrides;
   const environment = Object.create(null);
   if (fileConfig.schemaVersion === 2) {
-    check(Object.keys(overrides).length === 0,
-      'Provider and model override flags cannot rewrite a routing registry; edit the concrete route configuration and use --route.', 'CONFIGURATION_ERROR');
-    return { config: fileConfig, env: effectiveEnv, moduleBase };
+    check(Object.keys(flags).every(field => field === 'allowModelFallback'),
+      'Provider override flags cannot rewrite a routing registry; edit the concrete route configuration and use --route.', 'CONFIGURATION_ERROR');
+    return { config: fileConfig, env: effectiveEnv, moduleBase, invocation, permission: flags.allowModelFallback };
   }
   for (const [key, field] of Object.entries(ENV_FIELDS)) {
     if (effectiveEnv[key] === undefined) continue;
@@ -74,6 +74,7 @@ export async function loadConfig({ configPath, envFile, overrides = {}, cwd = pr
   }
   // Merge each precedence layer separately. A flag switching away from an
   // environment-selected provider must not inherit that provider's key/endpoint.
+  let retired = false;
   function mergeProviderLayer(base, layer, layerModuleBase = moduleBase) {
     const next = { ...base };
     const dangerZone = Object.hasOwn(layer, 'dangerZone') ? layer.dangerZone : undefined;
@@ -84,9 +85,10 @@ export async function loadConfig({ configPath, envFile, overrides = {}, cwd = pr
     // different implementations; compare destinations before changing the base.
     const moduleChanged = layer.module !== undefined && (typeof layer.module !== 'string' ||
       base.module === undefined || resolve(layerModuleBase, layer.module) !== resolve(moduleBase, base.module));
-    const changed = (layer.provider !== undefined && layer.provider !== (base.provider ?? 'jev'))
-      || (layer.preset !== undefined && layer.preset !== base.preset)
-      || moduleChanged;
+    const changed = (layer.provider !== undefined && base.provider !== undefined && layer.provider !== base.provider)
+      || (layer.preset !== undefined && (base.module || base.preset && layer.preset !== base.preset))
+      || moduleChanged && !!(base.module || base.preset);
+    if (changed) retired = true;
     if (changed) for (const key of PROVIDER_FIELDS) delete next[key];
     if (layer.module !== undefined) moduleBase = layerModuleBase;
     return { ...next, ...layer,
@@ -95,14 +97,46 @@ export async function loadConfig({ configPath, envFile, overrides = {}, cwd = pr
       } }),
       ...(layer.gateway === undefined ? {} : { gateway: { ...next.gateway, ...layer.gateway } }) };
   }
-  const config = validateConfig(mergeProviderLayer(mergeProviderLayer(
-    { schemaVersion: 1, provider: defaultProvider, ...fileConfig }, environment), overrides, cwd), { complete: !allowIncomplete });
-  if (config.provider === 'jev' && config.model === undefined && effectiveEnv.JEV_MODEL?.trim()) {
-    config.model = effectiveEnv.JEV_MODEL.trim();
+  const fileOwner = fileConfig.provider ?? ownerOf(fileConfig.model ?? fileConfig.fallbackModel);
+  // An explicit provider in the environment follows the same isolation rules as --provider.
+  const layerFor = (value, owner, provider) => owner && owner !== provider
+      ? Object.fromEntries(Object.entries(value).filter(([key]) =>
+          !PROVIDER_FIELDS.includes(key) || key === 'model' || key === 'fallbackModel'))
+      : value;
+  const file = !fileConfig.provider && environment.provider ? layerFor(fileConfig, fileOwner, environment.provider) : fileConfig;
+  const base = { schemaVersion: 1, ...file };
+  const active = mergeProviderLayer(base, environment);
+  retired = false;
+  const merged = mergeProviderLayer(active, flags, cwd);
+  const environmentModel = retired ? undefined : effectiveEnv.DECISION_MODEL;
+  // An unbound file and environment may describe different connections. Keep their
+  // fields apart even when a higher-priority row displaces the fallback selector.
+  const envOwner = environment.provider ?? (fileConfig.provider ? undefined : ownerOf(environmentModel));
+  const flagOwner = flags.provider ?? ownerOf(invocation ?? flags.fallbackModel);
+  let connectionOwner;
+  // Keep explicit request overrides with the connection layer that authorized them.
+  function scoped(provider) {
+      if (fileConfig.provider || environment.provider) return { config: merged, flags };
+      const fileLayer = layerFor(base, fileOwner, provider);
+      const envLayer = layerFor(environment, envOwner, provider);
+      const flagLayer = layerFor(flags, flagOwner, provider);
+      // Determine ownership at the layer that supplied each active connection field.
+      // A fallback in another layer cannot grant permission to reuse an unscoped key.
+      if (!merged.provider) {
+          const layers = [[flagLayer, flagOwner], [envLayer, envOwner], [fileLayer, fileOwner]];
+          const unscoped = ['apiKeyEnv', 'baseURL', 'accountId', 'gateway'].some(key => {
+              const source = layers.find(([layer]) => Object.hasOwn(layer, key));
+              return source && !source[1];
+          });
+          if (unscoped) {
+              connectionOwner ??= provider;
+              check(connectionOwner === provider, 'Select a provider for these connection settings.', 'CONFIGURATION_ERROR');
+          }
+      }
+      return { config: mergeProviderLayer(mergeProviderLayer(fileLayer, envLayer), flagLayer, cwd), flags: flagLayer };
   }
-  if (config.provider === 'openai-decisions' && config.model === undefined) config.model = OPENAI_DEFAULT_MODEL;
-  if (config.provider === 'gemini-decisions' && config.model === undefined) config.model = GEMINI_MODEL;
-  if (config.provider === 'cloudflare-decisions' && config.model === undefined) config.model = 'clef';
-  if (config.provider === 'cloudflare-extraction' && config.model === undefined) config.model = 'clairic';
-  return { config, env: effectiveEnv, moduleBase };
+  const config = validateConfig(merged.provider ? scoped(merged.provider).config : merged,
+      { complete: !!merged.provider && !allowIncomplete });
+  return { config, env: effectiveEnv, moduleBase, defaultProvider, invocation, environmentModel, scoped,
+      secrets: [fileConfig, environment, flags].flatMap(layer => layer.apiKeyEnv ? [effectiveEnv[layer.apiKeyEnv]].filter(Boolean) : []) };
 }

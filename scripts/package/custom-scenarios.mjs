@@ -84,7 +84,7 @@ for (const preset of ['openai-compatible', 'openrouter', 'anthropic']) {
 for (const kind of ['decision', 'generative']) {
     const providerType = 'custom-' + kind;
     const directory = './module-' + kind;
-    await cli(['init', directory, '--provider', providerType]);
+    await cli(['init', directory, '--provider', providerType, '--model', 'fixture']);
     const config = directory + '/decision.config.json';
     const templateError = JSON.parse(await cli(['evaluate', directory + '/request.json', '--config', config], undefined, 2));
     assert.equal(templateError.error.code, 'CONFIGURATION_ERROR');

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.11
+
+- Select a native provider by model or use one unbound provider with several
+  compatible models. Results distinguish selection origin, outgoing model
+  and reported identity.
+- Configure optional model fallback on clients, CLI profiles and routes.
+  Explicit selections must agree. Saved pins remain binding even when they
+  equal the default. Remove the pin to switch per request.
+- Move nested routing models to `route.model`. Automatic routing preserves
+  model and API restrictions during preparation, selection and failover.
+  See [migration instructions](docs/guides/SWITCHING_MODELS.md#upgrade-from-0110).
+- Gemini Decisions defaults to `gemini-decision-2` and retains Decision 1.
+  PDF resolution and page options use common result schema version 9.
+- Cloudflare Decisions defaults to `clef-2`. Clef, Flash and Omni remain
+  available. Clairic models accept up to 32 images and rendered PDF pages
+  within a 16 MiB serialized request budget.
+- Select Jev 1.16 with `jev-1.16.0`. The default stays `jev-latest`.
+- Native OpenRouter uses Decisions v1 at the official origin. The extraction
+  methods retain their public field format. Use `createUnifiedDecision()` or
+  `--native --unified` for mixed requests. Custom origins keep alpha by default.
+
+
 ## 0.1.10
 
 - Forward Decisions media, questions and Extractions fields and assets for any

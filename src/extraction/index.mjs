@@ -1,3 +1,5 @@
+import { inferType, reconcile, canonical, permitted } from '../model-selection.mjs';
+import { originalModel, admitted, forConsumer, remember, executeModel, clientOptions, clientProfile, requestId } from '../client-selection.mjs';
 import { optionsObject, TRANSPORT_FIELDS } from '../options.mjs';
 import { DecisionError, requireCondition as check, withResponseMeta } from '../errors.mjs';
 import { deadline } from '../async.mjs';
@@ -16,9 +18,10 @@ export { validateExtractionRequest } from './validation.mjs';
 export { OpenRouterExtractionProvider };
 
 export function createExtractionProvider(input) {
-    const options = optionsObject(input, ['type', 'apiKey', 'model', 'baseURL', 'providerPreferences',
+    const options = optionsObject(input, ['type', 'apiKey', 'model', 'allowModelFallback', 'fallbackModel', 'baseURL', 'protocol', 'providerPreferences',
         'transport', 'accountId', 'ai', 'rejectIfBusy', 'gateway', ...TRANSPORT_FIELDS], 'Extraction provider config');
-    const { type, ...settings } = options;
+    const { type: stated, ...settings } = Object.assign(Object.create(null), options);
+    const type = stated === undefined ? inferType(Object.getOwnPropertyDescriptor(settings, 'model')?.value, 'extraction') : stated;
     check(['cloudflare-extraction', 'openrouter-extraction'].includes(type), 'Unknown extraction provider.', 'CONFIGURATION_ERROR');
     return type === 'openrouter-extraction' ? new OpenRouterExtractionProvider(settings) : new CloudflareExtractionProvider(settings);
 }
@@ -32,7 +35,7 @@ export class CloudflareExtractionProvider {
     #timeoutMs;
 
     constructor(options = {}) {
-        const supplied = optionsObject(options, ['transport', 'accountId', 'apiKey', 'baseURL', 'ai', 'model',
+        const supplied = clientOptions(this, this.name, options, ['transport', 'accountId', 'apiKey', 'baseURL', 'ai', 'model',
             'rejectIfBusy', 'gateway', ...TRANSPORT_FIELDS], 'Cloudflare extraction options');
         const transport = supplied.transport === undefined ? 'rest' : supplied.transport;
         check(['rest', 'binding'].includes(transport), 'Unknown Cloudflare transport.', 'CONFIGURATION_ERROR');
@@ -48,16 +51,26 @@ export class CloudflareExtractionProvider {
         });
     }
 
-    validate(request) { return validateExtractionRequest(request, this.#settings); }
+    validate(input) {
+        const { request, selection } = admitted(this, input);
+        return remember(this, validateExtractionRequest(request, { ...this.#settings, model: selection.model }), selection);
+    }
 
     validateResult(result, input) {
+        input = forConsumer(input, this);
         const snapshot = cloneJson(input, 'extraction request');
         const request = cloudflareExtractionSnapshot(snapshot, this.#settings.model, { replay: true });
         return extractionResult(result, request, { provider: this.name,
-            requestedModel: snapshot.model ?? this.#settings.model, validateResponse: validateExtractionResponse });
+            requestedModel: originalModel(this, input) ?? clientProfile(this).binding ?? this.#settings.model,
+            // Older clients saved the short constructor ID when the request omitted a selector.
+            legacyRequestedModel: snapshot.model ?? this.#settings.model, validateResponse: validateExtractionResponse });
     }
 
-    async extract(input, options = {}) {
+    extract(input, options = {}) {
+        return executeModel(this, input, options, this.#extract);
+    }
+
+    async #extract(input, options) {
         const { signal } = optionsObject(options, ['signal'], 'Extraction call options');
         const budget = deadline(this.#timeoutMs, signal);
         try {
@@ -89,9 +102,24 @@ export function extractBatch(provider, inputs, options = {}) {
         validate(input) {
             // Preflight resolves the wire model, but dispatch must retain the caller's
             // selection for diagnostics. Snapshot before validation and async work.
-            const request = cloneJson(input, 'extraction request');
-            provider.validate(request);
-            return freezeJson(request);
+            input = forConsumer(input, provider);
+            const profile = clientProfile(provider);
+            const custom = profile.type === 'custom';
+            if (custom && requestId(input) !== undefined) canonical('custom', requestId(input), 'CONFIGURATION_ERROR');
+            if (custom && requestId(input) === undefined && profile.defaultModel === undefined &&
+                profile.fallbackModel === undefined && permitted(profile.allowModelFallback)) {
+                const snapshot = freezeJson(cloneJson(input, 'extraction request'));
+                provider.validate(snapshot);
+                return snapshot;
+            }
+            const { request, selection } = admitted(provider, input);
+            const copy = custom ? cloneJson(request) : request;
+            const validated = provider.validate(copy);
+            check(requestId(copy) === selection.model, 'Extraction validation changed the selected model.');
+            const id = requestId(validated);
+            check(id !== undefined, 'Extraction validation must return the selected model.');
+            reconcile(profile.type, selection.model, id);
+            return remember(provider, freezeJson({ ...validated, model: selection.model }), selection);
         },
         evaluate: (input, call) => provider.extract(input, call),
     }, inputs, options);

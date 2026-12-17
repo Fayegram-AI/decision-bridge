@@ -1,7 +1,7 @@
 # Gemini Decisions
 
-Use `GeminiDecisionsProvider` or provider selector `gemini-decisions` with
-`gemini-decision-1`. The provider calls the Gemini Developer API's
+Use `GeminiDecisionsProvider` or `gemini-decisions` with `gemini-decision-2`
+(the default) or `gemini-decision-1`. The provider calls the Gemini Developer API's
 `POST /v1beta/decisions` endpoint and returns native probabilities for yes/no,
 choice and score questions. It uses REST directly and adds no runtime dependency.
 
@@ -15,7 +15,7 @@ GEMINI_API_KEY=replace_with_your_gemini_api_key
 ```
 
 Keep the populated environment file ignored. Omit `apiKeyEnv` to accept either
-name, or set it explicitly to select exactly one variable:
+name. This profile pins Decision 1. Remove `model` to allow both generations.
 
 ```json
 {
@@ -98,11 +98,29 @@ the SDK's client budgets.
 Inline MIME types come from the data URL. Google-specific MIME support is checked
 before dispatch. Common image `resolution` accepts `low`, `medium`, `high` or
 `ultra_high`; video `resolution` accepts `low`, `medium` or `high`. Resolution applies to
-inline and remote sources. Audio, PDFs and question content do not accept it.
+inline and remote sources. Audio and question content reject this setting.
+For a supported YouTube URL, use a remote video part with `mimeType: 'video/mp4'`.
 Existing image `detail: 'low'` and `'high'` map to matching resolutions; `'auto'`
 omits the setting. Use either `resolution` or a non-null `detail`, since specifying
 both is invalid. Image `detail: 'original'` is unsupported; use
 `resolution: 'ultra_high'` for Google's highest image resolution.
+
+### PDF rendering
+
+For either generation, a PDF can specify a rendering resolution and an inclusive
+one-based page range. Omit a control to leave that decision to Google.
+
+```javascript
+const document = {
+    type: 'document', dataUrl: pdfDataUrl, resolution: 'medium',
+    pageOptions: { startPage: 2, endPage: 4, contentLayers: ['page_image', 'page_text'] },
+};
+```
+
+Use `low`, `medium` or `high` for PDF resolution. Select rendered pages,
+embedded text or both in `contentLayers`. In native content, use
+`resolution` and `processing.page_options` with `start_page`,
+`end_page` and `content_layers`. See [document processing](https://aistudio.google.com/docs/document-processing).
 
 ## Native API
 
@@ -146,16 +164,27 @@ without renormalizing them. Explicit blocked prompt feedback or a documented
 safety rejection produces `MODEL_REFUSAL`. Invalid or missing answers fail the
 response contract.
 
+Decision 2 accepts yes/no probabilities from 0 through 1. Decision 1 uses
+0.01 through 0.99. Both retain the native choice distribution and expected
+score. Decision 2 score confidence accounts for the spread across levels.
+Use the returned confidence directly. It can differ from the largest
+individual probability.
+
 ## Metadata, models and limits
 
-`model` and `meta.requestedModel` identify the selected model. The common result
-uses `meta.modelSource: 'requested'` because the documented Decisions response
-does not report model identity. `meta.geminiDecisions.usage` retains Google's
-native modality counts; common `usage` exposes input tokens and zero output
-tokens. Native prompt feedback is retained when supplied.
+The common result uses the selected ID for `model` and sets
+`meta.modelSource` to `'requested'`. If Google also returns a model name,
+`meta.reportedModel` preserves it, including any `models/` prefix.
+A recognized name for the other generation fails with `INVALID_RESPONSE`.
+Use the bare ID, such as `gemini-decision-2`, for requests.
 
-`bridge.listModels()` reads Google's model-information endpoint for the supported
-selector. Model metadata retains the original resource name as `resourceName`.
+`meta.geminiDecisions.usage` retains Google's native modality counts.
+Common `usage` exposes input tokens and zero output tokens. Native prompt
+feedback is retained when supplied.
+
+`bridge.listModels()` requests both model resources. If one lookup returns
+403 or 404, the other can still supply a result. If neither is accessible,
+listing fails. Each entry retains the original name as `resourceName`.
 Listing and inference require account access independently of the local model
 profile.
 
@@ -179,9 +208,9 @@ Retries default to zero; explicit retries share the configured
 deadline. Unsupported selectors, media formats and capabilities fail locally.
 Google validates actual remote media, content safety, token limits and admission.
 
-Explicit common `resolution` selects result schema version 8. Document, remote
-audio/video or explicit remote MIME metadata selects version 7 when no resolution
-is supplied. Earlier request forms retain their prior schema versions.
+PDF resolution or page options select common result schema version 9.
+Image or video resolution alone selects version 8. Documents, remote audio/video
+or explicit remote MIME metadata without rendering controls use version 7.
 Gemini supports neither boxes, native conversation/tool history, question media,
 prompt caching nor Google hosted Batch API. The bridge's local batch and routing
 APIs use ordinary Decisions requests. Extraction and Live are separate APIs.
@@ -201,6 +230,6 @@ use the same provider selector and credential aliases. Offline validation and
 routing inspection do not make inference requests.
 
 See the [official API guide](https://aistudio.google.com/docs/decisions-api),
-[model reference](https://aistudio.google.com/docs/models/gemini-decision-1),
+[Decision 1 model reference](https://aistudio.google.com/docs/models/gemini-decision-1),
 [configuration reference](../reference/CONFIGURATION.md) and
 [routing guide](ROUTING.md).

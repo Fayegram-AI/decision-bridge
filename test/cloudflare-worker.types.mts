@@ -7,7 +7,7 @@ import { createLiveDecisions } from '../src/live/index.mjs';
 declare const env: { AI: Ai };
 const compatible: CloudflareAIBinding = env.AI;
 const provider = new CloudflareDecisionsProvider({
-    transport: 'binding', ai: env.AI, model: 'clef-flash', rejectIfBusy: true,
+    transport: 'binding', ai: env.AI, model: 'clef-2', rejectIfBusy: true,
     gateway: { id: 'existing', requestTimeoutMs: 10000, retries: { maxAttempts: 1 }, metadata: { test: true } },
 });
 await createBridge({ provider }).evaluate({ state: { test: true }, questions: { q: noul('True?') } });

@@ -29,7 +29,7 @@ test('OpenRouter CLI profiles initialize, validate, dispatch and batch both nati
         const body = JSON.parse(init.body); calls.push({ url, body });
         assert.equal(body.provider.allow_fallbacks, false);
         assert.deepEqual(body.provider.only, ['chosen']);
-        return Response.json(body.fields ? { model: body.model, answers: { name: { type: 'text', value: 'Ada' } }, usage }
+        return Response.json(body.questions.name ? { model: body.model, answers: { name: { type: 'extract_text', value: 'Ada' } }, usage }
             : { model: body.model, answers: { q: { type: 'noul', noul: 0.8 } }, usage });
     });
     for (const type of ['openrouter-decisions', 'openrouter-extraction']) {
@@ -55,7 +55,7 @@ test('OpenRouter CLI profiles initialize, validate, dispatch and batch both nati
         }
     }
     assert.equal(calls.length, 12);
-    assert(calls.every(({ url, body }) => url === 'https://openrouter.ai/api/alpha/' + (body.fields ? 'extractions' : 'decisions')));
+    assert(calls.every(({ url }) => url === 'https://openrouter.ai/api/v1/decisions'));
 });
 
 test('OpenRouter System One CLI rejects model listing before credential lookup or dispatch', async t => {
@@ -70,20 +70,20 @@ test('OpenRouter System One CLI rejects model listing before credential lookup o
 
 test('native OpenRouter routes preflight offline, enforce one fallback owner and preserve extraction metadata', async () => {
     let calls = 0;
-    const configured = { type: 'openrouter-decisions', apiKey: 'fixture', model: 'vendor/model', fetchImpl: async (_url, init) => {
+    const configured = { type: 'openrouter-decisions', apiKey: 'fixture', fetchImpl: async (_url, init) => {
         if (init.method === 'GET') return Response.json({ data: [] });
         calls++; return Response.json({ model: 'served', answers: { q: { type: 'noul', noul: 0.8 } }, usage });
     } };
     const routes = { auto: { policy: 'deterministic', candidates: ['a', 'b'], priority: ['a'], failover: { routes: ['b'], maxAttempts: 2 } },
-        a: { config: configured }, b: { config: { ...configured, model: 'vendor/second' } } };
+        a: { model: 'vendor/model', config: configured }, b: { model: 'vendor/second', config: configured } };
     const router = createDecisionRouter({ defaultRoute: 'auto', routes });
     assert.equal(router.inspect(request).outcome, 'unresolved'); assert.equal(calls, 0);
     assert.equal((await router.evaluate(request)).meta.probabilitySource, 'native');
     assert.throws(() => createDecisionRouter({ defaultRoute: 'auto', routes: { ...routes,
         a: { config: { ...configured, providerPreferences: { allow_fallbacks: true } } } } }), { code: 'CONFIGURATION_ERROR' });
-    const extraction = createExtractionRouter({ defaultRoute: 'extract', routes: { extract: { config: {
+    const extraction = createExtractionRouter({ defaultRoute: 'extract', routes: { extract: { model: 'vendor/model', config: {
         ...configured, type: 'openrouter-extraction', fetchImpl: async () => Response.json({ model: 'served',
-            answers: { name: { type: 'text', value: 'Ada' } }, usage, state_text: null }),
+            answers: { name: { type: 'extract_text', value: 'Ada' } }, usage, state_text: null }),
     } } } });
     const input = { state: 'Ada', fields: { name: { type: 'text', null_threshold: 0 } } };
     assert.equal(extraction.inspect(input).selectedRoute, 'extract');
@@ -111,4 +111,41 @@ test('Anthropic opt-in request budgets above 64 MiB reach the SDK and JSONL CLI 
     const result = await invoke(['batch', '-', '--config', 'large.json'], JSON.stringify({ state, questions }) + '\n',
         { cwd, env: { ANTHROPIC_API_KEY: 'fixture' } });
     assert.equal(result.code, 0, result.stderr); assert.equal(JSON.parse(result.stdout).ok, true); assert.equal(calls, 2);
+});
+
+test('unified native CLI applies the same protocol for templates, validation, evaluation and JSONL', async t => {
+    const cwd = await temporaryWorkspace(t);
+    const context = { cwd, env: { OPENROUTER_API_KEY: 'fixture' } };
+    const args = ['--provider', 'openrouter-decisions', '--model', 'vendor/test', '--native', '--unified'];
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+        const body = JSON.parse(init.body);
+        calls.push(url);
+        assert.equal(body.model, 'vendor/test');
+        assert.equal(body.questions.total.type, 'extract_number');
+        return Response.json({ model: 'served', answers: { invoice: { type: 'noul', noul: 0.7 },
+            total: { type: 'extract_number', value: 1080 } }, usage });
+    });
+    const init = await invoke(['init', ...args, '--openrouter-protocol', 'v1'], undefined, context);
+    assert.equal(init.code, 0, init.stderr);
+    const input = JSON.parse(await readFile(join(cwd, 'request.json'), 'utf8'));
+    const config = JSON.parse(await readFile(join(cwd, 'decision.config.json'), 'utf8'));
+    const schema = new Ajv2020({ strict: false }).compile(JSON.parse(await readFile(join(cwd, 'decision.config.schema.json'), 'utf8')));
+    assert.equal(schema(config), true);
+    assert.equal(schema({ ...config, api: 'systemone' }), false);
+    assert.equal(config.protocol, 'v1');
+    assert.equal(input.model, undefined);
+    const valid = await invoke(['validate', '-', ...args], input, { cwd });
+    assert.equal(valid.code, 0, valid.stderr);
+    for (const flags of [args.slice(0, 4).concat('--unified'), [...args, '--openrouter-protocol', 'alpha'],
+        [...args, '--openrouter-protocol', 'v2'], ['--native', '--unified', '--provider', 'gemini-decisions']]) {
+        assert.notEqual((await invoke(['validate', '-', ...flags], input, { cwd })).code, 0);
+    }
+    assert.equal(calls.length, 0);
+    for (const cmd of ['evaluate', 'batch']) {
+        const result = await invoke([cmd, '-', '--config', 'decision.config.json', '--native', '--unified'], input, context);
+        assert.equal(result.code, 0, result.stderr);
+        assert.match(result.stdout, /extract_number/);
+    }
+    assert.deepEqual(calls, Array(2).fill('https://openrouter.ai/api/v1/decisions'));
 });

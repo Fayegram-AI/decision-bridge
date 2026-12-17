@@ -4,9 +4,9 @@ import { EXTRACTION_FIELD_TYPES } from '../extraction/fields.mjs';
 import { requireCondition as check } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord } from '../validation.mjs';
 
-export const ROUTER_FIELDS = ['routes', 'defaultRoute', 'policyRevision', 'prepare', 'onAmbiguity', 'onResult',
+export const ROUTER_FIELDS = ['routes', 'allowModelFallback', 'defaultRoute', 'policyRevision', 'prepare', 'onAmbiguity', 'onResult',
     'workTimeoutMs', 'clarificationTimeoutMs', 'observerTimeoutMs'];
-export const ROUTE_FIELDS = ['enabled', 'required', 'description', 'operation', 'model', 'provider', 'config',
+export const ROUTE_FIELDS = ['enabled', 'required', 'description', 'operation', 'model', 'fallbackModel', 'provider', 'config',
     'factory', 'kind', 'ready', 'singleDispatch', 'allowGenerative', 'cooldownGroup'];
 export const AUTO_FIELDS = ['policy', 'candidates', 'rules', 'priority', 'selector', 'clarification', 'failover', 'cooldown', 'openRouterCatalog'];
 export const FAILURE_CLASSES = ['abstain', 'invalid-response', 'timeout', 'unavailable', 'context-too-large'];
@@ -92,6 +92,8 @@ export function autoPolicy(value, concreteIds) {
 
 export function routerOptions(input) {
     const options = optionsObject(input, ROUTER_FIELDS, 'Router options');
+    check(options.allowModelFallback === undefined || typeof options.allowModelFallback === 'boolean',
+        'allowModelFallback must be boolean.', 'CONFIGURATION_ERROR');
     check(isRecord(options.routes), 'routes must be a registry object.', 'CONFIGURATION_ERROR');
     optionsObject(options.routes, Object.keys(options.routes), 'Route registry');
     const names = Object.keys(options.routes);

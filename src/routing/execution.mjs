@@ -1,5 +1,7 @@
 // Cross-route recovery is deliberately narrower than provider transport retry policy.
 import { DecisionError } from '../errors.mjs';
+import { sameConnection } from './targets.mjs';
+import { markedRequest } from '../client-selection.mjs';
 import { createBridge } from '../bridge.mjs';
 import { deadline, withSignal } from '../async.mjs';
 import { freezeJson } from '../validation.mjs';
@@ -14,6 +16,9 @@ export async function executeSelected(ticket, state, selection) {
     const { registry, policy, operation, cooldowns } = state;
     const automatic = ticket.requestedRoute === 'auto';
     const attempts = ticket.diagnostics.attempts;
+    const first = registry.get(selection.id);
+    const originalApi = first.api;
+    const tried = new Set();
     let id = selection.id;
     let method = selection.method;
     const maxAttempts = automatic && policy.failover ? policy.failover.maxAttempts ?? 2 : 1;
@@ -21,8 +26,15 @@ export async function executeSelected(ticket, state, selection) {
     async function nextRoute(report) {
         if (!automatic || !policy.failover || attempts.length >= maxAttempts) return undefined;
         const current = report ?? await ticket.budget.run('work', fresh);
-        const remaining = policy.failover.routes.filter(next =>
-            current.verified.includes(next) && !attempts.some(attempt => attempt.route === next));
+        const remaining = policy.failover.routes.filter(next => {
+            if (tried.has(next) || !current.verified.includes(next)) return false;
+            const candidate = registry.get(next);
+            const model = current.admitted.get(next).selection.resolvedModel;
+            if (ticket.request.model !== undefined && (candidate.api !== originalApi ||
+                model !== ticket.report.admitted.get(first.id).selection.resolvedModel)) return false;
+            return attempts.every(prior => prior.resolvedModel !== model || prior.api !== candidate.api ||
+                !sameConnection(registry.get(prior.route), candidate));
+        });
         return preferredCandidates(current, remaining)[0];
     }
     while (true) {
@@ -34,19 +46,21 @@ export async function executeSelected(ticket, state, selection) {
             if (!id) throw new DecisionError('Selected route became unavailable before dispatch.', { code: 'ROUTE_UNAVAILABLE' });
             method = 'failover';
         }
+        tried.add(id);
         const target = registry.get(id);
         ticket.diagnostics.selectedRoute = id;
         ticket.diagnostics.method = method;
-        const attempt = { route: id, usage: null };
+        const admitted = report.admitted.get(id);
+        const { resolvedModel, modelOrigin } = admitted.selection;
+        ticket.diagnostics.modelOrigin = modelOrigin;
+        ticket.diagnostics.selectedModel = resolvedModel;
+        const attempt = { route: id, requestedModel: admitted.selection.model, resolvedModel, modelOrigin, ...(target.api ? { api: target.api } : {}), usage: null };
         let dispatched = false;
         try {
             const result = await ticket.budget.run('work', async signal => {
                 const provider = await target.initialize(signal);
                 if (automatic && !(await fresh(signal)).verified.includes(id)) throw new DecisionError('Selected route became unavailable before dispatch.', { code: 'ROUTE_UNAVAILABLE' });
-                // Preserve an explicit caller alias while allowing provider-native normalization.
-                target.preflight(ticket.request);
-                const request = ticket.request.model === undefined && target.model !== undefined
-                    ? { ...ticket.request, model: target.model } : ticket.request;
+                const request = markedRequest(provider, admitted.request, admitted.selection);
                 dispatched = true;
                 attempts.push(attempt);
                 return operation === 'extraction' ? provider.extract(request, { signal })
@@ -65,6 +79,11 @@ export async function executeSelected(ticket, state, selection) {
             attempt.code = error instanceof DecisionError ? error.code : 'PROVIDER_ERROR';
             if (error instanceof DecisionError) attempt.usage = usageSnapshot(error.usage);
             if (!automatic || !TRANSIENT.has(attempt.code)) throw error;
+            // A constructor pin remains explicit even on a later recovery attempt.
+            if (!ticket.lock && target.binding !== undefined && ticket.request.model === undefined) {
+                ticket.lock = Object.freeze({ ...admitted.selection, modelOrigin: 'configuration', api: target.api });
+                ticket.recovery = new Map();
+            }
             if (policy.cooldown) {
                 const duration = Number.isFinite(error.retryAfterMs) && error.retryAfterMs >= 0 ? error.retryAfterMs : policy.cooldown.durationMs ?? 30000;
                 const key = cooldownKey(target);

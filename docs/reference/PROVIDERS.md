@@ -6,9 +6,9 @@
 | --- | --- | --- | --- | --- |
 | `jev` | `POST /v1/systemone` at api.typesafe.ai | `TYPESAFE_API_KEY` | `jev-latest` | Native typed decisions |
 | `openai-decisions` | `POST /v1/decisions` at api.openai.com | `OPENAI_API_KEY` | `default` | Native Decisions with common and dedicated access |
-| `cloudflare-decisions` | Workers AI REST model route or `AI.run` binding | `CLOUDFLARE_API_TOKEN` and account ID for REST | `clef` | Native Clef decisions with common and dedicated access |
-| `openrouter-decisions` | OpenRouter `/api/alpha/decisions` or explicit `/api/v1/systemone` | `OPENROUTER_API_KEY` | Explicit model required | Native Decisions; optional fields preserved |
-| `gemini-decisions` | Google `POST /v1beta/decisions` | `GEMINI_API_KEY` | `gemini-decision-1` | Native probabilities with common and dedicated access |
+| `cloudflare-decisions` | Workers AI REST model route or `AI.run` binding | `CLOUDFLARE_API_TOKEN` and account ID for REST | `clef-2` | Native Clef decisions with common and dedicated access |
+| `openrouter-decisions` | OpenRouter `/api/v1/decisions`, alpha or System One | `OPENROUTER_API_KEY` | No default | Native Decisions and unified v1 questions |
+| `gemini-decisions` | Google `POST /v1beta/decisions` | `GEMINI_API_KEY` | `gemini-decision-2` | Native probabilities with common and dedicated access |
 
 Each credential above also accepts the `DECISION_BRIDGE_` prefix, which takes
 precedence when both names are defined. See [credential lookup](CONFIGURATION.md#recognized-environment-variables).
@@ -22,16 +22,24 @@ you want to prompt a model for decisions. See
 ## Supported model selection
 
 The [model selector inventory](../../README.md#model-selectors) summarizes the
-built-in providers. Jev accepts `jev-latest`, `jev-preview` and explicit Jev IDs from
-its account catalog. OpenAI Decisions accepts `default`, `luna`, and explicit
-`gpt-6-luna`. Decision Bridge resolves these to the upstream `gpt-6-luna` model
-in this release. The selected value remains in `meta.requestedModel`, the outgoing
-ID in `meta.resolvedModel`, and the service-reported identity in the response's `model`.
-Cloudflare supports `clef`, `clef-flash`, and `clef-omni`, including each full
-`@cf/cloudflare/<model>` alias. Unsupported OpenAI/Cloudflare selectors fail
-local preflight with `UNSUPPORTED_CAPABILITY`.
+built-in providers. Provider inference recognizes Jev's `jev-latest` and
+`jev-preview` aliases and versioned IDs such as `jev-1.16.0`. For another
+account-specific Jev ID, select `jev` explicitly.
 
-Custom generative presets require an explicit available model and have no default.
+OpenAI Decisions accepts `default`, `luna` and `gpt-6-luna`. All three resolve
+to `gpt-6-luna` in this release. The selected value remains in `meta.requestedModel`, the outgoing
+ID in `meta.resolvedModel`, and the service-reported identity in the response's `model`.
+Gemini accepts `gemini-decision-1` and `gemini-decision-2`.
+Cloudflare supports `clef-2`, `clef`, `clef-flash` and `clef-omni`, including
+each full `@cf/cloudflare/<model>` alias. Use the exact selector spelling,
+including case. OpenAI selectors and Clairic extraction IDs reject leading
+and trailing spaces.
+
+Select native OpenRouter explicitly to send an upstream ID. It has no
+intrinsic default. The same applies to the separate custom generative
+presets. Supply a model on the request or provider, or configure a
+[permitted fallback](CONFIGURATION.md#model-selection).
+
 Custom decision or generative modules define their own model/capability contract. A
 model being supported by the SDK does not mean your account can access it or that the
 service is currently available.
@@ -50,7 +58,7 @@ contract. The following additional forms are checked before dispatch:
 | --- | --- | --- | --- | --- | --- |
 | Jev | Ordered text; images with explicit opt-in | Unsupported | Unsupported | Unsupported | Supported |
 | OpenAI Decisions | Supported; preserving order | Supported | Supported | Supported | Unsupported |
-| Cloudflare Clef / Clef-flash | Supported; images before text | Supported | Supported; ordered levels | Unsupported | Unsupported |
+| Cloudflare Clef 2 / Clef / Clef-flash | Supported with images before text | Supported | Supported with ordered levels | Unsupported | Unsupported |
 | Cloudflare Clef-omni | Supported; images before audio/video/text | Supported | Supported; ordered levels | Unsupported | Unsupported |
 | OpenRouter native | Ordered text and media | Forwarded to OpenRouter | Forwarded to OpenRouter | Unsupported | Decisions catalog with `api: 'decisions'` |
 | Gemini Decisions | Ordered text, images, audio, video and PDFs; supported remote references | Supported | Supported | Unsupported | Supported model metadata |
@@ -66,8 +74,8 @@ capabilities explicitly.
 Omni additionally accepts embedded audio clips and videos; service counts remain
 upstream. The optional capability fields `audio`, `videos`, `maxAudioClips`, and
 `maxVideos` normalize to
-false/zero when omitted, preserving legacy custom profiles. Cloudflare's older
-models reject audio/video before inference. OpenRouter checks model support for forwarded audio and video. See its
+false/zero when omitted, preserving legacy custom profiles. Clef 2, Clef and Clef-flash
+reject audio/video before inference. OpenRouter checks model support for forwarded audio and video. See its
 [native guide](../guides/OPENROUTER_NATIVE.md).
 
 Jev additionally supports `box` questions on `jev-latest`, `jev-preview` and pinned
@@ -96,6 +104,10 @@ for remote images. See the [Gemini guide](../guides/GEMINI_DECISIONS.md).
 that enable documents without this list retain PDF-only input. OpenRouter declares `*/*` and forwards the document MIME type for the service to check. See
 [OpenRouter media](../guides/OPENROUTER_NATIVE.md#common-media-and-capability-profiles).
 
+Gemini accepts PDF `documentResolutions` of low, medium and high and declares
+`documentPageOptions: true`. These capabilities default to an empty list
+and false for custom implementations.
+
 `imageResolutions` and `videoResolutions` list supported common `resolution` values;
 both default to empty arrays. Gemini supports image `low`, `medium`, `high` and
 `ultra_high`, and video `low`, `medium` and `high`. Other built-ins reject these
@@ -114,7 +126,7 @@ validates and preserves Jev's `choice`, `noul` and `score` results. `GET /v1/mod
 lists native models. A listed catalog can differ from valid aliases; `jev-latest` is the
 documented stable alias.
 
-`jev-latest` selects stable Jev 1.14. Images and longer context require explicit
+Pin `jev-1.16.0` to select Jev 1.16. Images and longer context require explicit
 `dangerZone` settings. Common image input preserves ordering; native
 `createDecision()` additionally accepts JSON assets referenced in state,
 instructions, and criteria. Box outputs preserve normalized edges and confidence.
@@ -133,7 +145,7 @@ report native probabilities, with provider-specific confidence semantics.
 
 ## Native Cloudflare Clef
 
-Use `cloudflare-decisions` for Clef, Clef-flash, and Clef-omni through REST or an injected
+Use `cloudflare-decisions` for Clef 2, Clef, Clef-flash and Clef-omni through REST or an injected
 Workers AI binding. Common and native access share validation and codecs. See the
 [Cloudflare guide](../guides/CLOUDFLARE_DECISIONS.md) for image/audio/video limits, structured
 content, typed values, rounding, capacity rejection, Gateway, and CLI examples.
@@ -148,8 +160,9 @@ routing ownership, metadata, CLI and result contracts.
 
 ## Native versus elicited probabilities
 
-Jev, OpenAI Decisions, Clef and native OpenRouter return native decisions;
-confidence availability follows each service's response contract. Generative models
+Jev, OpenAI Decisions, Cloudflare Clef, Gemini Decisions and native OpenRouter
+return native decisions. Confidence availability follows each service's response
+contract. Generative models
 are prompted to produce probability distributions; these estimates are separate from
 token logprobs and repeated-sampling frequencies. Accuracy and calibration depend on
 the model and task.

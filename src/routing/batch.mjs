@@ -1,5 +1,6 @@
 // SDK arrays are completely prepared and preflighted before any router model call.
 import { optionsObject } from '../options.mjs';
+import { forConsumer } from '../client-selection.mjs';
 import { batchRows } from '../batch.mjs';
 import { cloneJson } from '../validation.mjs';
 import { MAX_JSON_NODES } from '../json-limits.mjs';
@@ -19,7 +20,7 @@ export async function routedBatch(router, inputs, options, operation) {
     const call = runtime.callOptions(routingCall);
     // Each row owns its full request depth and node budget.
     const nodeLimit = operation === 'decision' ? MAX_JSON_NODES : undefined;
-    const requests = batchRows(inputs).map(row => cloneJson(row, 'batch request', 'VALIDATION_ERROR', nodeLimit));
+    const requests = batchRows(inputs).map(row => cloneJson(forConsumer(row), 'batch request', 'VALIDATION_ERROR', nodeLimit));
     const gate = clarificationGate();
     const tickets = [];
     const records = new Array(requests.length);

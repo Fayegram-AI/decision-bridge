@@ -6,7 +6,7 @@ import { isRecord } from '../validation.mjs';
 const MiB = 1024 * 1024;
 const PDF_MIME = 'application/pdf';
 
-const DEFAULT_EXTRACTION_REQUEST_BYTES = 8 * MiB;
+const DEFAULT_EXTRACTION_REQUEST_BYTES = 16 * MiB;
 
 /** Cap the serialized REST or binding body independently of decoded media. */
 export function extractionRequestLimit(ceiling = DEFAULT_EXTRACTION_REQUEST_BYTES) {
@@ -15,12 +15,11 @@ export function extractionRequestLimit(ceiling = DEFAULT_EXTRACTION_REQUEST_BYTE
 
 /** Check embedded media structure and, for Workers AI, hosted attachment limits. */
 export function validateExtractionMedia({ images = [], documents = [] }, { enforceLimits = false, allowRotation = false, checkImageHeaders = false } = {}) {
-    if (enforceLimits) check(images.length + documents.length <= 4, 'Extraction accepts up to four image and document entries.');
-    let total = 0;
+    // One PDF occupies at least one page. The hosted renderer determines the final count.
+    if (enforceLimits) check(images.length + documents.length <= 32,
+        'Extraction supports up to 32 images and rendered PDF pages combined.');
     const countBytes = enforceLimits ? size => {
         check(size <= 4 * MiB, 'Extraction attachments must be at most 4 MiB each.', 'REQUEST_TOO_LARGE');
-        total += size;
-        check(total <= 8 * MiB, 'Extraction attachments must total at most 8 MiB.', 'REQUEST_TOO_LARGE');
     } : undefined;
     for (const document of documents) {
         let payload, size;

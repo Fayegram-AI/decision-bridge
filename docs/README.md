@@ -20,7 +20,8 @@ Cloudflare, OpenRouter and Gemini guides cover both.
 
 ## Version availability
 
-These guides cover Decision Bridge **0.1.10**. For earlier versions, see the
+These guides cover Decision Bridge **0.1.11**. For earlier versions, see the
+[0.1.10 documentation](https://github.com/Fayegram-AI/decision-bridge/tree/decision-bridge-v0.1.10/docs),
 [0.1.9 documentation](https://github.com/Fayegram-AI/decision-bridge/tree/decision-bridge-v0.1.9/docs),
 [0.1.8 documentation](https://github.com/Fayegram-AI/decision-bridge/tree/decision-bridge-v0.1.8/docs),
 [0.1.7 documentation](https://github.com/Fayegram-AI/decision-bridge/tree/decision-bridge-v0.1.7/docs),
@@ -32,6 +33,9 @@ and [0.1.2 documentation](https://github.com/Fayegram-AI/decision-bridge/tree/de
 
 | Feature | First supported version |
 | --- | --- |
+| Native provider inference from a model ID, model binding checks, optional model fallback and CLI `route.model` | 0.1.11 |
+| Gemini Decision 2, PDF rendering controls (common result schema 9), Clef 2 and expanded Clairic attachments | 0.1.11 |
+| Native OpenRouter Decisions v1 and unified questions | 0.1.11 |
 | Native OpenRouter catalog-aware automatic routing, extraction model listing and model-independent explicit requests | 0.1.10 |
 | Structured Clairic fields, source-only extraction and explicit image rotation | 0.1.10 |
 | Clairic Flash, inline PDFs for Cloudflare extraction, and nullable Cloudflare extraction spans | 0.1.9 |
@@ -44,7 +48,7 @@ and [0.1.2 documentation](https://github.com/Fayegram-AI/decision-bridge/tree/de
 | Live startup snapshots, sparse delegation updates, acknowledgement delay, and expanded message/tool items | 0.1.6 |
 | Anthropic JSON-schema output and explicit API-version selection | 0.1.5 |
 | OpenAI JSON content, question content and companion builders; Live JSON/hosted-image items | 0.1.5 |
-| Configurable decision/extraction routing and CLI routing registries; auto mode is experimental | 0.1.4 |
+| Configurable decision/extraction routing, SDK route models and CLI routing registries (experimental auto mode) | 0.1.4 |
 | OpenAI conversation/tool history, remote images and prompt caching; Clairic extraction; Live Decisions | 0.1.3 |
 | Experimental Jev images, boxes and long context | 0.1.2 |
 | OpenAI `default`/`luna` model selectors | 0.1.1 |

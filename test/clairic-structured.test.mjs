@@ -80,7 +80,8 @@ test('image-only extraction enforces decoded boundaries and clockwise rotations 
         fetchImpl: () => assert.fail('Unexpected dispatch') });
     const request = images => ({ fields: { label: { type: 'text' } }, images });
     assert.doesNotThrow(() => provider.validate(request([four, four])));
-    for (const images of [[bytes(4 * MiB + 1)], [four, four, embedded]]) {
+    assert.doesNotThrow(() => provider.validate(request([four, four, embedded])));
+    for (const images of [[bytes(4 * MiB + 1)], [four, four, four]]) {
         await assert.rejects(provider.extract(request(images)), { code: 'REQUEST_TOO_LARGE' });
     }
     for (const rotation of [0, 90, 180, 270]) {

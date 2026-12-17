@@ -202,7 +202,7 @@ native confidence. `meta.responseFormat` reports the selected mode.
 When `responseFormat` is omitted, Opus 5.5, Sonnet 5.5, Fable 5.1/5.2 and
 Mythos 5.1/5.2 (including dated snapshots) select JSON schema output. Other and
 unknown model IDs select tool output. The effective request model determines
-this default, including request and thread model overrides. Explicit tool output
+this default for both per-request and fixed thread selections. Explicit tool output
 for these incompatible families fails with `UNSUPPORTED_CAPABILITY` before HTTP.
 Explicit JSON output remains available for other models. See Anthropic's
 [forced-tool restrictions](https://platform.claude.com/docs/en/api/errors#forced-tool-use-not-supported)

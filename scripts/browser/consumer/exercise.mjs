@@ -1,4 +1,4 @@
-import { noul } from '@fayegram-ai/decision-bridge';
+import { createBridge, createProvider, noul } from '@fayegram-ai/decision-bridge';
 import { defineDecisionProvider } from '@fayegram-ai/decision-bridge/custom/decision';
 import { defineGenerativeProvider } from '@fayegram-ai/decision-bridge/custom/generative';
 import { CloudflareExtractionProvider } from '@fayegram-ai/decision-bridge/extraction';
@@ -15,6 +15,22 @@ export function expect(condition, message) {
 export async function exerciseRoutes() {
     expect(typeof defineDecisionProvider === 'function' && typeof defineGenerativeProvider === 'function' &&
         typeof createLiveDecisions === 'function' && typeof schema.$schema === 'string', 'Missing SDK export or configuration schema');
+    const sent = [];
+    const google = createProvider({ type: 'gemini-decisions', apiKey: 'fixture', fetchImpl: async (_, init) => {
+        const { model, questions } = JSON.parse(init.body);
+        sent.push(model);
+        const [wireId] = Object.keys(questions);
+        return Response.json({ answers: { [wireId]: { type: 'noul', noul: 0.9, confidence: 0.9 } },
+            usage: { total_input_tokens: 2, total_output_tokens: 0 } });
+    } });
+    const bridge = createBridge({ provider: google, allowModelFallback: false });
+    const task = { state: 'Paid', questions: { paid: noul('Paid?') } };
+    const previous = await bridge.evaluate({ ...task, model: 'gemini-decision-1' });
+    const current = await bridge.evaluate(task);
+    expect(previous.answers.paid.noul === 0.9 && current.answers.paid.noul === 0.9,
+        'Both generations must restore the original question key');
+    expect(sent.join(',') === 'gemini-decision-1,gemini-decision-2' && current.meta.modelOrigin === 'default',
+        'The selected model must stay local to its browser request');
     const provider = new CloudflareExtractionProvider({
         model: 'clairic-flash', transport: 'binding', ai: { async run() { return Response.json(nativeResult); } },
     });

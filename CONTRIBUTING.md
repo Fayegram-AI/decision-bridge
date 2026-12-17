@@ -53,12 +53,12 @@ run `npm run build`, then run `npm run test:browser` against the resulting tarba
 Keep generated files and credentials out of commits. Maintained contributor
 documentation belongs in `docs/development/`.
 
-## Review and release
+## Open a pull request
 
-Keep commits focused and explain behavior changes and the checks performed.
-Open a pull request with a short description of the behavior change and the
-verification you ran; link the relevant issue when one exists.
-Review the staged diff before committing to exclude unrelated changes and generated files.
+Describe the behavior change and any compatibility or migration requirements.
+Link the relevant issue if one exists. Give reviewers steps to reproduce the
+change using synthetic data. For verification results, link to the public CI
+run. Keep credentials, private inputs and local logs out of the pull request.
 
-Follow the [packaging guide](docs/development/RELEASING.md) for the coordinated
-source and npm release. The project is licensed under [MIT](LICENSE).
+See [Build and verify a package](docs/development/RELEASING.md) to check the
+installable SDK and CLI. The project is licensed under [MIT](LICENSE).

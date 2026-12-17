@@ -17,7 +17,10 @@ corresponding custom entry point to define a provider.
 `Provider` requires a nonempty `name`, explicit `kind: 'decision' | 'generative'`,
 and `evaluate(request, { signal? })`. Optional fields and hooks are:
 
-- `defaultModel`: a nonempty selection string, otherwise the request must supply one.
+- `defaultModel` advertises the implementation's intrinsic default.
+- `fallbackModel` supplies a lower-priority ID when permitted by `allowModelFallback`.
+  Put both settings on the provider definition. For CLI modules, put overrides
+  on the profile, outside `options`.
 - `probabilitySource`: known provenance; generative providers use `elicited`.
 - `getCapabilities(model)`: a pure synchronous capability profile.
 - `validateRequest(request)`: pure synchronous provider preflight; no inference.
@@ -31,10 +34,11 @@ that implement this contract directly. Missing or invalid kinds fail at construc
 `bridge.providerKind` and `result.meta.providerKind` come from the contract and
 cannot be overridden by response metadata.
 
-The bridge passes a validated, read-only copy of the request with its selected model. If
-your service uses a different model ID, resolve that ID inside the provider. Return
-`{ model, answers, usage, meta? }` in the shared result format; the bridge validates it
-and makes the returned result immutable. Your provider handles API encoding, networking,
+The bridge passes a validated, read-only copy of the request with its selected
+model. Use application-owned IDs for custom implementations and map them to
+service IDs inside the provider. See the [delegation example](CUSTOM_DECISION.md#sdk-definition).
+Return `{ model, answers, usage, meta? }` in the shared result format. The bridge
+validates it and makes the result immutable. Your provider handles API encoding, networking,
 response conversion, credential destinations, body-size limits, safe errors and cleanup
 after cancellation. Internal transport helpers are not stable public exports. Delegate a
 maintained preset for a protocol already supported, or implement and test your own
@@ -67,11 +71,12 @@ Inline `apiKey`/`api_key` options are rejected; use top-level `apiKeyEnv`.
 The module exports `createProvider(options)`, synchronously or asynchronously. The CLI
 waits up to `timeoutMs` (30 seconds by default) for import and factory initialization,
 with cancellation support. This deadline is separate from evaluation. The loader passes
-JSON `options`, then the selected `apiKey` and `model` when present. Its returned kind
-must match the selected path. In single-provider mode, the CLI applies its configured
-model to common requests that omit one, independently of the factory's own default. A
-request model takes precedence, and `--model` overrides both. Module paths in JSON
-resolve relative to that file; flag paths resolve relative to the working directory.
+JSON `options`, then the selected `apiKey` and any authored model binding.
+The returned kind must match the selected path. A standalone profile model,
+a module option model, a request model and `--model` must agree when present.
+The CLI waits for the module's default before applying a fallback. Put routing
+bindings on the route. JSON module paths resolve relative to that file and
+flag paths resolve relative to the working directory.
 Explicit modules execute trusted code; this extension point is not a sandbox. No module
 is discovered automatically.
 
@@ -91,9 +96,11 @@ fields, with paths relative to the registry file. Inspection stays offline and d
 import the module.
 
 Generative targets require `allowGenerative: true` and retain elicited provenance.
-A decision selector must be decision-kind with a configured model. Providers
-participating in router failover must declare `singleDispatch: true` and disable
-their own retries. See [routing](ROUTING.md) for readiness, initialization and
+A selector must be a decision provider that can resolve its own model.
+For failover, supplied providers and module factories need `singleDispatch: true`
+and must disable their own retries. The CLI sets zero retries for participating
+presets and rejects a conflicting `maxRetries` value.
+See [routing](ROUTING.md) for readiness, initialization and
 recovery contracts.
 
 ## Tests for a new protocol

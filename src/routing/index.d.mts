@@ -1,4 +1,4 @@
-import type { EvaluationRequest, EvaluationResult, Questions, Provider, ProviderConfig, Usage, ErrorDetails, JsonValue } from '../index.mjs';
+import type { ModelOrigin, EvaluationRequest, EvaluationResult, Questions, Provider, ProviderConfig, Usage, ErrorDetails, JsonValue } from '../index.mjs';
 import type { ExtractionProvider, ExtractionProviderConfig, CommonExtractionRequest as ExtractionRequest, AnyExtractionResult as ExtractionResult, ExtractionFields } from '../extraction/index.mjs';
 
 export type RoutingOperation = 'decision' | 'extraction';
@@ -8,9 +8,12 @@ export interface RouteDescription {
     readonly operation: RoutingOperation;
     readonly kind: 'decision' | 'generative' | 'extraction';
     readonly model?: string;
+    readonly resolvedModel?: string;
+    readonly modelOrigin?: ModelOrigin;
     readonly description: string;
 }
 export interface RouteInspection extends RouteDescription {
+    readonly modelIssue?: 'missing' | 'unbound' | 'incompatible' | 'conflict';
     /** OpenRouter determines acceptance of the full request at dispatch. */
     readonly modelSupport?: 'unverified';
     readonly catalog?: {
@@ -21,7 +24,7 @@ export interface RouteInspection extends RouteDescription {
     readonly code?: string;
     readonly retryAt?: number;
 }
-export interface RoutingInspection {
+interface InspectionDetails {
     readonly operation: RoutingOperation;
     readonly requestedRoute: string;
     readonly validationScope: 'structure' | 'provider';
@@ -29,13 +32,15 @@ export interface RoutingInspection {
     readonly routes: readonly RouteInspection[];
     readonly eligible: readonly string[];
     readonly provisional: readonly string[];
-    readonly outcome: 'unresolved' | 'impossible' | 'selected' | 'ambiguous';
-    readonly selectedRoute?: string;
-    readonly method?: RoutingMethod;
     readonly selector?: { readonly ready: boolean; readonly reason?: string };
     readonly missingUnattendedPrerequisite?: boolean;
     readonly clarificationAvailable?: boolean;
 }
+export type RoutingInspection = InspectionDetails & (
+    | { readonly outcome: 'selected'; readonly selectedRoute: string; readonly selectedModel: string; readonly method: RoutingMethod }
+    | { readonly outcome: 'unresolved' | 'impossible' | 'ambiguous'; readonly selectedRoute?: never;
+        readonly selectedModel?: never; readonly method?: never }
+);
 export interface RoutingContext {
     readonly operation: RoutingOperation;
     readonly requestedRoute: string;
@@ -100,28 +105,38 @@ export interface ConcreteRouteSettings {
     required?: boolean;
     description?: string;
     model?: string;
+    fallbackModel?: string;
     ready?: boolean;
     singleDispatch?: boolean;
     allowGenerative?: boolean;
     cooldownGroup?: string;
 }
-export type NativeRouteConfig = ProviderConfig | ExtractionProviderConfig;
+type Connection<T> = T extends unknown ? Omit<T, 'model' | 'fallbackModel' | 'allowModelFallback'> & {
+    model?: never; fallbackModel?: never; allowModelFallback?: never;
+} : never;
+export type NativeRouteConfig = Connection<ProviderConfig | ExtractionProviderConfig>;
+type Registration<T> = T extends unknown ? { config: Connection<T>; provider?: never; factory?: never; kind?: never } &
+    (T extends { model: infer Selector } ? { model: Selector } : {}) : never;
 export type ConcreteRoute = ConcreteRouteSettings & (
     | { operation?: 'decision'; provider: Provider; config?: never; factory?: never; kind?: 'decision' | 'generative' }
     | { operation: 'extraction'; provider: ExtractionProvider; config?: never; factory?: never; kind?: never }
-    | { operation?: RoutingOperation; config: NativeRouteConfig; provider?: never; factory?: never; kind?: never }
+    | ({ operation?: 'decision' } & Registration<ProviderConfig>)
+    | ({ operation?: 'extraction' } & Registration<ExtractionProviderConfig>)
     | { operation?: 'decision'; factory: (context: { readonly signal: AbortSignal }) => Provider | Promise<Provider>;
         kind: 'decision' | 'generative'; provider?: never; config?: never }
 );
 export interface RoutingMetadata {
+    readonly modelOrigin?: ModelOrigin;
+    readonly requestedModel?: string;
     readonly requestedRoute: string;
     readonly selectedRoute?: string;
+    readonly selectedModel?: string;
     readonly method?: RoutingMethod;
     readonly policyRevision?: string;
     readonly candidates?: readonly Pick<RouteInspection, 'id' | 'status' | 'code' | 'modelSupport' | 'catalog'>[];
     readonly selector?: { readonly route: string; readonly provider?: string; readonly model?: string;
         readonly usage: Usage | null; readonly failureCode?: string };
-    readonly attempts: readonly { readonly route: string; readonly status?: 'succeeded' | 'failed'; readonly code?: string;
+    readonly attempts: readonly { readonly requestedModel: string; readonly resolvedModel: string; readonly modelOrigin: ModelOrigin; readonly api?: string; readonly route: string; readonly status?: 'succeeded' | 'failed'; readonly code?: string;
         readonly usage: Usage | Readonly<Record<string, JsonValue>> | null }[];
     readonly timings: { readonly workMs: number; readonly clarificationMs: number; readonly wallMs: number };
     readonly observerFailed?: boolean;
@@ -131,6 +146,7 @@ export type RoutedExtractionResult<F extends ExtractionFields = ExtractionFields
 interface RouterSettings<Request, Result> {
     routes: Readonly<Record<string, ConcreteRoute | AutoRoute>>;
     defaultRoute?: string;
+    allowModelFallback?: boolean;
     policyRevision?: string;
     /** Runs once before final eligibility; returning undefined preserves the snapshot. */
     prepare?: (request: Request, context: RoutingContext) => Request | undefined | Promise<Request | undefined>;

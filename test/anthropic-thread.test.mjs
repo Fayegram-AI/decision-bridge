@@ -31,7 +31,7 @@ test('thread defaults apply only to omitted options and explicit null values fai
 
 test('omitted thread format follows fixed model override across continuation and recovery', async () => {
     const bodies = [];
-    const client = new AnthropicProvider({ apiKey: 'fixture', model: 'legacy', fetchImpl: async (_url, init) => {
+    const client = new AnthropicProvider({ apiKey: 'fixture', fetchImpl: async (_url, init) => {
         const body = JSON.parse(init.body); bodies.push(body);
         assert.equal(body.model, 'claude-sonnet-5-5');
         assert.equal(body.output_config.format.type, 'json_schema');
@@ -39,8 +39,14 @@ test('omitted thread format follows fixed model override across continuation and
         if (bodies.length === 2) return Response.json({ error: { type: 'not_found_error', details: { error_code: 'thread_not_found' } } }, { status: 404 });
         return Response.json(reply(String(bodies.length)));
     } });
-    const thread = client.createThread({ model: 'claude-sonnet-5-5', questions });
-    assert.equal((await thread.evaluate('first')).meta.responseFormat, 'json_schema');
+    const bound = new AnthropicProvider({ apiKey: 'fixture', model: 'legacy' });
+    assert.throws(() => bound.createThread({ model: 'claude-sonnet-5-5', questions }), { code: 'VALIDATION_ERROR' });
+    const model = ' claude-sonnet-5-5 ';
+    const thread = client.createThread({ model, questions });
+    const { meta } = await thread.evaluate('first');
+    assert.equal(meta.responseFormat, 'json_schema');
+    assert.equal(meta.requestedModel, model);
+    assert.equal(meta.resolvedModel, bodies[0].model);
     assert.equal((await thread.evaluate('second')).meta.responseFormat, 'json_schema');
     assert.equal(bodies[2].messages.length, 3);
     thread.dispose();
