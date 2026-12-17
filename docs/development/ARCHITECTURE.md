@@ -9,12 +9,10 @@ limits. A provider owns its API encoding, transport, decoding, model selection,
 capabilities, and native operations. Multiple models sharing a protocol can use one
 provider implementation.
 
-`createBridge` requires an explicitly selected provider or the Jev shortcut.
-`createProvider` requires an explicit native type. `custom/decision` and
-`custom/generative` expose classified extension helpers; maintained generative
-adapters are loaded only through their opt-in subpath. The CLI resolves its own configuration
-and Jev default before constructing the SDK bridge. CLI routing registries
-instead construct a router, which selects an explicitly configured target.
+The bridge accepts a provider, the Jev shortcut or a recognized native
+decision model. Native factories can infer the type from an unambiguous ID.
+`custom/decision` and `custom/generative` expose classified extension helpers.
+CLI profiles supply connection settings. Registries select among configured targets.
 
 ```text
 Application / CLI
@@ -28,8 +26,8 @@ Application / CLI
   Provider.evaluate (explicit decision/generative kind)
         +-- Jev: native systemone
         +-- OpenAI Decisions: native /v1/decisions
-        +-- Cloudflare Clef / Clef-flash / Clef-omni: REST or Workers AI binding
-        +-- OpenRouter Decisions: native /api/alpha/decisions or /api/v1/systemone
+        +-- Cloudflare Clef 2 / Clef / Clef-flash / Clef-omni via REST or Workers AI
+        +-- OpenRouter Decisions v1, alpha or System One
         +-- Gemini Decisions: native /v1beta/decisions
         +-- custom/decision: new native decision protocol
         +-- custom/generative: OpenAI-compatible / OpenRouter / Anthropic or new protocol
@@ -55,10 +53,11 @@ returns decisions without executing actions or maintaining an agent loop.
 
 ## Model selection and request preparation
 
-The bridge applies the provider's configured default when a request omits `model`.
-Its validated request and extension context retain that selected string. A provider
-may resolve a selection to an upstream ID while preparing its outgoing request;
-the shared provider contract has no selector-resolution hook.
+Provider profiles define accepted selectors, canonical IDs, limits and defaults.
+`src/model-selection.mjs` applies the same binding and fallback rules to direct,
+bridged and routed calls. `src/client-selection.mjs` associates a validated request
+with its selection without adding internal fields to the outgoing JSON.
+Preflight and execution use the same model for each admitted request.
 
 OpenAI's `openai-profile.mjs` owns the `default` selection, accepted selectors,
 upstream targets, and capabilities. Common and native preparation retain the
@@ -91,7 +90,7 @@ See [OpenAI model selection](../guides/OPENAI_DECISIONS.md#model-selection).
 | `src/custom/generative/anthropic-thread.mjs` | Explicit cumulative history, continuation state, replay validation and bounded recovery |
 | `schemas/decision.config.schema.json` | Shipped CLI configuration structure and editor support |
 | `src/providers/` | API orchestration, model profiles, preflight, codecs, bounded image/audio/video inspection, and transports |
-| `src/providers/openai-profile.mjs`, `src/providers/decisions-preflight.mjs` | Release-owned OpenAI selection, capabilities, and preparation of selected and outgoing requests |
+| `src/providers/openai-profile.mjs`, `src/providers/decisions-preflight.mjs` | OpenAI selector mappings, capabilities, and preparation of selected and outgoing requests |
 | `src/providers/jev-profile.mjs`, `src/providers/jev-preflight.mjs`, `src/providers/jev-images.mjs` | Jev experimental policy, common/native assets, and image preflight |
 | `src/providers/decisions-input.mjs`, `src/providers/decisions-codec.mjs` | Context-specific Decisions content/cache validation and lossless common/native encoding |
 | `src/providers/cloudflare-transport.mjs` | Shared decision/extraction REST and binding authentication, dispatch and diagnostics |
@@ -117,8 +116,13 @@ See [OpenAI model selection](../guides/OPENAI_DECISIONS.md#model-selection).
 The `/routing` export orchestrates decision or extraction targets without changing
 their provider contracts. A registry snapshot defines enabled targets, local
 readiness, hard restrictions and optional automatic selection. Preparation runs
-once before final eligibility. Direct calls retain provider preflight; automatic
-calls select locally when one candidate remains or rules/priority resolve the choice.
+once before final eligibility. Direct calls retain provider preflight.
+Automatic routing applies required rules during eligibility checks, then uses
+preferences and priority among the remaining candidates. Native OpenRouter
+automatic routing can compare requested input types with the model catalog.
+See [OpenRouter catalog routing](../guides/ROUTING.md#openrouter-catalog) for
+discovery, expiry, and bypass rules.
+
 An optional decision selector handles unresolved choices or explicitly configured
 multiple-candidate selection. SDK clarification callbacks are separate from the
 CLI's terminal implementation; SDK imports remain browser-safe.

@@ -48,10 +48,11 @@ thinking/signature blocks needed for replay. No prompt-cache controls are added.
 
 The SDK retains bounded in-memory history. Defaults are 128 accepted turns and
 8 MiB of history, reduced to the configured request budget when smaller. An
-omitted model uses the provider's configured model. Explicit `null` values for
-`model`, `maxTurns` or `maxHistoryBytes` are invalid. Explicit history bytes must
-fit the provider request budget; complete serialized requests
-must also fit that budget. Exceeding either history bound raises `HISTORY_LIMIT`.
+omitted model uses the provider's binding or its permitted `fallbackModel`.
+If you set a model on the thread, it must agree with any provider binding.
+Explicit `null` values for `model`, `maxTurns` or `maxHistoryBytes` are invalid.
+Both the history byte limit and each complete serialized request must fit
+the provider request budget. Exceeding either history bound raises `HISTORY_LIMIT`.
 Failed, refused, truncated or invalid turns never enter accepted history.
 
 For a documented `thread_not_found` (404), `thread_already_continued` (400), or

@@ -11,7 +11,8 @@ test('config precedence and switching provider do not inherit old credentials', 
   const cwd = await workspace(t);
   await writeFile(join(cwd, 'config.json'), JSON.stringify({ provider: 'jev', model: 'file-model', apiKeyEnv: 'OLD_KEY', baseURL: 'https://example.com' }));
   const loaded = await loadConfig({ cwd, configPath: 'config.json', env: { DECISION_MODEL: 'env-model' }, overrides: { model: 'flag-model' } });
-  assert.equal(loaded.config.model, 'flag-model');
+  assert.equal(loaded.config.model, 'file-model');
+  assert.equal(loaded.invocation, 'flag-model');
   const switched = await loadConfig({ cwd, configPath: 'config.json', env: {}, overrides: { provider: 'custom-generative', preset: 'openrouter' } });
   assert.equal(switched.config.apiKeyEnv, undefined); assert.equal(switched.config.baseURL, undefined); assert.equal(switched.config.model, undefined);
 });
@@ -19,7 +20,7 @@ test('config precedence and switching provider do not inherit old credentials', 
 test('environment-file values do not override existing environment', async t => {
   const cwd = await workspace(t); await writeFile(join(cwd, '.env'), 'TEST_KEY=file\nDECISION_MODEL=file-model\n');
   const loaded = await loadConfig({ cwd, envFile: '.env', env: { TEST_KEY: 'shell', DECISION_MODEL: 'shell-model' } });
-  assert.equal(loaded.env.TEST_KEY, 'shell'); assert.equal(loaded.config.model, 'shell-model');
+  assert.equal(loaded.env.TEST_KEY, 'shell'); assert.equal(loaded.environmentModel, 'shell-model');
 });
 
 for (const config of [{ apiKey: 'inline-secret' }, { provider: 'unknown' }, { schemaVersion: 2 },
@@ -50,7 +51,7 @@ test('flag provider switch discards provider-scoped environment settings', async
     DECISION_RESPONSE_FORMAT: 'text', DECISION_TIMEOUT_MS: '9000',
   }, overrides: { provider: 'custom-generative', preset: 'openai-compatible', model: 'new-model' } });
   assert.equal(config.provider, 'custom-generative');
-  assert.equal(config.model, 'new-model');
+  assert.equal(config.model, undefined);
   assert.equal(config.apiKeyEnv, undefined);
   assert.equal(config.baseURL, undefined);
   assert.equal(config.responseFormat, undefined);
@@ -85,7 +86,7 @@ test('same-provider layered overrides preserve endpoint and credential selection
   }, overrides: { provider: 'custom-generative', preset: 'openai-compatible', model: 'flag-model' } });
   assert.equal(config.apiKeyEnv, 'CUSTOM_KEY');
   assert.equal(config.baseURL, 'https://custom.example/v1');
-  assert.equal(config.model, 'flag-model');
+  assert.equal(config.model, 'file-model');
 });
 
 test('changing to a custom provider does not inherit built-in transport settings', async t => {

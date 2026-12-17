@@ -70,6 +70,18 @@ assert.equal(result.meta.bridgeVersion, ${JSON.stringify(version)});
 assert.equal(typeof createProvider, 'function');
 assert.equal(result.meta.providerKind, 'decision');
 assert.equal(bridge.providerKind, 'decision');
+assert.equal(result.meta.modelOrigin, 'default');
+const { createDecisionRouter } = await import('@fayegram-ai/decision-bridge/routing');
+const config = { accountId: 'fixture', apiKey: 'fixture', fetchImpl: assert.fail };
+const pinned = createProvider({ model: 'clef-flash', ...config });
+const request = { state: 'Check', questions: { yes: noul('True?') }, model: 'clef' };
+assert.throws(() => createBridge({ provider: pinned }).validate(request), /conflict/);
+const router = createDecisionRouter({ defaultRoute: 'native', routes: {
+    native: { config: { ...config, type: 'cloudflare-decisions' } },
+    restricted: { config, model: 'clef-flash' },
+} });
+assert.equal(router.inspect(request).selectedModel, 'clef');
+assert.equal(router.inspect(request, { route: 'restricted' }).outcome, 'impossible');
 console.log('Installed SDK imports and evaluates a local test fixture.');\n`;
   writeFileSync(join(consumer, 'smoke.mjs'), script);
   console.log(run(process.execPath, ['smoke.mjs'], consumer).trim());

@@ -19,17 +19,17 @@ function fixture(auto = {}, list = () => Response.json({ data: cards }), infer =
     const calls = [];
     const fetchImpl = async (url, init) => {
         if (init.method === 'GET') {
-            calls.push(new URL(url).searchParams.get('endpoints'));
+            calls.push(new URL(url).searchParams.get('output_modalities'));
             return list(init);
         }
         const { model } = JSON.parse(init.body);
         calls.push(model);
         return infer(model);
     };
-    const config = model => ({ type: 'openrouter-decisions', model, apiKey: 'fixture-private', fetchImpl });
+    const route = model => ({ model, config: { type: 'openrouter-decisions', apiKey: 'fixture-private', fetchImpl } });
     const routes = {
         auto: { policy: 'deterministic', candidates: ['a', 'b'], priority: ['a', 'b'], ...auto },
-        a: { config: config(standard) }, b: { config: config(omni) },
+        a: route(standard), b: route(omni),
     };
     return { calls, routes, router: () => createDecisionRouter({ defaultRoute: 'auto', routes }) };
 }
@@ -61,7 +61,7 @@ test('automatic audio routing refreshes at eight hours, while explicit models an
     assert.equal(router.inspect(request).outcome, 'unresolved');
     const rows = await evaluateRoutedBatch(router, [request, request, request]);
     assert(rows.every(row => row.ok && row.result.meta.routing.selectedRoute === 'a'));
-    assert.deepEqual(f.calls, ['/api/alpha/decisions', omni, standard, standard, omni, '/api/alpha/decisions', standard, standard, standard]);
+    assert.deepEqual(f.calls, ['decisions', omni, standard, standard, omni, 'decisions', standard, standard, standard]);
 });
 
 test('failed discovery backs off, preserves stale positive hints and never excludes on stale omissions', async t => {
@@ -83,7 +83,7 @@ test('failed discovery backs off, preserves stale positive hints and never exclu
     assert.deepEqual(result.meta.routing.candidates.map(c => c.catalog),
         [{ freshness: 'stale', inputs: 'unknown' }, { freshness: 'stale', inputs: 'match' }]);
     await router.evaluate(request, { candidates: ['a'] });
-    assert.deepEqual(f.calls, ['/api/alpha/decisions', standard, standard, '/api/alpha/decisions', omni, '/api/alpha/decisions', omni, standard]);
+    assert.deepEqual(f.calls, ['decisions', standard, standard, 'decisions', omni, 'decisions', omni, standard]);
     assert(!JSON.stringify(result.meta.routing).includes('private'));
 });
 
@@ -93,11 +93,11 @@ test('missing, conflicting and unusable cards yield unknown; all fresh mismatche
         const f = fixture({}, () => Response.json({ data: [...data, cards[1]] }));
         const result = await f.router().evaluate(request);
         assert.equal(result.meta.routing.candidates[0].catalog.inputs, 'unknown');
-        assert.deepEqual(f.calls, ['/api/alpha/decisions', omni]);
+        assert.deepEqual(f.calls, ['decisions', omni]);
     }
     const f = fixture({}, () => Response.json({ data: [cards[0], card(omni, 'audio')] }));
     await assert.rejects(f.router().evaluate(request), { code: 'NO_ELIGIBLE_ROUTE' });
-    assert.deepEqual(f.calls, ['/api/alpha/decisions']);
+    assert.deepEqual(f.calls, ['decisions']);
 });
 
 test('disabled discovery, opaque state and System One remain local until inference', async () => {
@@ -118,13 +118,13 @@ test('credentials, origin, transport and router lifetime isolate discovery', asy
         const fetch = config.fetchImpl;
         config[setting] = { apiKey: 'different-key', baseURL: 'https://other.example', fetchImpl: (...args) => fetch(...args) }[setting];
         await f.router().evaluate(request);
-        assert.deepEqual(f.calls, ['/api/alpha/decisions', '/api/alpha/decisions', omni]);
+        assert.deepEqual(f.calls, ['decisions', 'decisions', omni]);
     }
     const f = fixture();
     Object.assign(f.routes.b.config, { timeoutMs: 30000, maxResponseBytes: 8 * 1024 * 1024 });
     await f.router().evaluate(request);
     await f.router().evaluate(request);
-    assert.deepEqual(f.calls, ['/api/alpha/decisions', omni, '/api/alpha/decisions', omni]);
+    assert.deepEqual(f.calls, ['decisions', omni, 'decisions', omni]);
 });
 
 test('automatic discovery keeps identifiable cards and a wholly malformed refresh retains stale evidence', async t => {
@@ -162,7 +162,7 @@ test('a guaranteed System One winner needs no Decisions lookup, even with a cold
     assert.deepEqual(f.calls, [standard]);
     assert.equal(router.inspect(request, { candidates: ['b'] }).outcome, 'unresolved');
     await router.evaluate(request, { candidates: ['b'] });
-    assert.deepEqual(f.calls, [standard, '/api/alpha/decisions', omni]);
+    assert.deepEqual(f.calls, [standard, 'decisions', omni]);
 });
 
 test('cancelling the last waiter aborts discovery without delaying the next refresh', async () => {
@@ -182,7 +182,7 @@ test('cancelling the last waiter aborts discovery without delaying the next refr
     await assert.rejects(pending, { code: 'ABORTED' });
     assert.equal(heldSignal.aborted, true);
     await router.evaluate(request);
-    assert.deepEqual(f.calls, ['/api/alpha/decisions', '/api/alpha/decisions', omni]);
+    assert.deepEqual(f.calls, ['decisions', 'decisions', omni]);
 });
 
 test('selection and failover pin the same evidence across expiry, retaining unknown alternates', async t => {
@@ -195,7 +195,7 @@ test('selection and failover pin the same evidence across expiry, retaining unkn
         });
     const result = await f.router().evaluate(request);
     assert.equal(result.meta.routing.method, 'failover');
-    assert.deepEqual(f.calls, ['/api/alpha/decisions', omni, standard]);
+    assert.deepEqual(f.calls, ['decisions', omni, standard]);
 });
 
 test('extraction discovery retains cards; automatic batches check inputs independently of field support', async () => {
@@ -205,22 +205,31 @@ test('extraction discovery retains cards; automatic batches check inputs indepen
             calls.push(new URL(url).searchParams.get('endpoints'));
             return Response.json({ data: [card('vendor/a', 'text'), card('vendor/b', 'image')], total_count: 2 });
         }
-        const { model, fields } = JSON.parse(init.body);
+        const { model, questions } = JSON.parse(init.body);
         calls.push(model);
-        assert.equal(fields.value.unit, 'USD');
-        return Response.json({ model, answers: { value: { type: 'number', value: 42 } }, usage });
+        assert.equal(questions.value.criteria.unit, 'USD');
+        return Response.json({ model, answers: { value: { type: 'extract_number', value: 42 } }, usage });
     };
-    const config = model => ({ type: 'openrouter-extraction', model, apiKey: 'fixture', fetchImpl });
-    const provider = createExtractionProvider(config('vendor/a'));
+    const config = { type: 'openrouter-extraction', apiKey: 'fixture', fetchImpl };
+    const provider = createExtractionProvider({ ...config, model: 'vendor/a' });
     const list = await provider.listModels();
     assert.equal(list.total_count, 2);
     assert(Object.isFrozen(list.models[1].architecture.input_modalities));
     const router = createExtractionRouter({ defaultRoute: 'auto', routes: {
         auto: { policy: 'deterministic', candidates: ['a', 'b'], priority: ['a'] },
-        a: { provider, operation: 'extraction' }, b: { config: config('vendor/b') },
+        a: { provider, operation: 'extraction' }, b: { model: 'vendor/b', config },
     } });
     const input = { images: [image], fields: { value: { type: 'number', unit: 'USD' } } };
     const rows = await extractRoutedBatch(router, [input, input]);
     assert(rows.every(row => row.ok && row.result.meta.routing.selectedRoute === 'b'));
     assert.deepEqual(calls, ['/api/alpha/extractions', '/api/alpha/extractions', 'vendor/b', 'vendor/b']);
+});
+
+test('different protocols have independent catalog evidence even on the same origin and account', async () => {
+    const f = fixture();
+    f.routes.b.config.protocol = 'alpha';
+    const router = f.router();
+    await router.evaluate(request);
+    await router.evaluate(request);
+    assert.deepEqual(f.calls, ['decisions', 'decisions', omni, omni]);
 });

@@ -1,9 +1,11 @@
+import type { DecisionDocumentResolution, DecisionPageLayer, ModelMetadata } from './index.mjs';
+import type { ModelPolicy } from './index.mjs';
 /** Native Gemini Decisions and provider-specific metadata contracts. */
 import type { TransportOptions, ProviderCallOptions, DecisionProvider, ResolvedRequest, ProviderResult,
     Questions, EvaluationRequest, Capabilities, ModelList, JsonValue, ResultValidationOptions } from './index.mjs';
 
-export type GeminiDecisionModel = 'gemini-decision-1';
-export interface GeminiDecisionsOptions extends TransportOptions {
+export type GeminiDecisionModel = 'gemini-decision-1' | 'gemini-decision-2';
+export interface GeminiDecisionsOptions extends TransportOptions, ModelPolicy {
     apiKey?: string;
     model?: string;
     baseURL?: string;
@@ -22,7 +24,9 @@ export type GeminiContent = GeminiTextContent
     | ({ readonly type: 'audio'; readonly mime_type: GeminiAudioMime } & GeminiMediaSource)
     | ({ readonly type: 'video'; readonly mime_type: GeminiVideoMime;
         readonly resolution?: 'low' | 'medium' | 'high' } & GeminiMediaSource)
-    | ({ readonly type: 'document'; readonly mime_type: 'application/pdf' } & GeminiMediaSource);
+    | ({ readonly type: 'document'; readonly mime_type: 'application/pdf'; readonly resolution?: DecisionDocumentResolution;
+        readonly processing?: { readonly type?: 'static'; readonly page_options: { readonly start_page?: number;
+            readonly end_page?: number; readonly content_layers?: readonly DecisionPageLayer[] } } } & GeminiMediaSource);
 export type GeminiInstructions = string | GeminiTextContent | readonly GeminiTextContent[];
 export type GeminiDecisionQuestion =
     | { readonly type: 'noul'; readonly instructions: GeminiInstructions;
@@ -55,14 +59,16 @@ export interface GeminiDecisionUsage {
     readonly output_tokens_by_modality?: readonly { readonly modality: string; readonly tokens: number }[];
 }
 export interface GeminiDecisionResponse<Q extends GeminiDecisionQuestions = GeminiDecisionQuestions> {
+    readonly model?: string;
     readonly answers: { readonly [K in keyof Q]: GeminiAnswerFor<Q[K]> };
     readonly usage: GeminiDecisionUsage;
     readonly prompt_feedback?: JsonValue;
 }
-export interface GeminiTransportMetadata {
+export interface GeminiTransportMetadata extends ModelMetadata {
     readonly requestedModel: string; readonly attempts: number; readonly durationMs: number; readonly requestId?: string;
 }
 export interface GeminiDecisionsMetadata {
+    readonly reportedModel?: string;
     readonly usage: GeminiDecisionUsage;
     readonly answers: Readonly<Record<string, { readonly type: 'noul' | 'choice' | 'score'; readonly confidence: number }>>;
     readonly promptFeedback?: JsonValue;

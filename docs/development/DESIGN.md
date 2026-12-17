@@ -65,16 +65,15 @@ Read JSON config only when named. Load custom ESM only when explicitly selected.
 credential destinations and expose bounded callbacks. Plugins are powerful and must be
 trusted; cancellation is not a JavaScript sandbox.
 
-## Release-owned model selectors
+## OpenAI model selectors by package version
 
 OpenAI Decisions offers `default` for the provider's default supported model and `luna`
 for the supported Luna-family model, alongside explicit supported upstream IDs. The
 installed package fixes the target and capability profile for each selector. The
 provider resolves it locally before serialization; no discovery, automatic upgrade, or
 fallback occurs during a call. Applications can use a stable selection string while
-inspecting selected, outgoing, and reported model identities separately. A future target
-change requires an intentional package update and verification of that model's protocol
-and capabilities.
+inspecting selected, outgoing, and reported model identities separately. The target
+for a selector can change when you upgrade Decision Bridge.
 
 ## Conservative retries and independent observations
 
@@ -104,8 +103,8 @@ The source and packaged SDK use the MIT License, with the copyright notice in
 `LICENSE` and the matching SPDX identifier in package metadata. Both distributions
 carry the same license and public API.
 
-## Verified npm package artifact
+## Package verification
 
-The build retains a versioned tarball after verifying its offline installation.
-Using the same archive for GitHub and npm keeps their package contents consistent.
-See [packaging and release](RELEASING.md) for the verification and publication steps.
+Testing a tarball in a separate project checks that consumers can import the SDK
+and run the CLI using only the files included in the package. See
+[Build and verify a package](RELEASING.md) to run these checks on an archive.

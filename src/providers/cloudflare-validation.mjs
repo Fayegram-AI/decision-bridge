@@ -1,3 +1,4 @@
+import { verifyCloudflareModel } from './cloudflare-profile.mjs';
 import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { cloneJson, isRecord, validateNativeResult, requireResponseFields } from '../validation.mjs';
 import { CLOUDFLARE_RESULT_OPTIONS } from './cloudflare-profile.mjs';
@@ -43,5 +44,6 @@ export function validateCloudflareResponse(input, request) {
     const decision = cloneJson(input, 'Cloudflare response', 'INVALID_RESPONSE');
     requireResponseFields(decision, ['model', 'answers', 'usage'], 'Cloudflare response');
     requireResponseFields(decision.usage, ['input_tokens', 'output_tokens'], 'Cloudflare usage');
+    verifyCloudflareModel(request.model, decision.model);
     return validateNativeResult(decision, request.questions, CLOUDFLARE_RESULT_OPTIONS);
 }

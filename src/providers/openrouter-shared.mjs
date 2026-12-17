@@ -7,10 +7,8 @@ import { JsonTransport, parseBaseURL, validateApiKey } from '../transport.mjs';
 import { DEFAULT_TIMEOUT_MS, DEFAULT_RESPONSE_BYTES } from '../response-transport.mjs';
 import { providerEnvironmentValue } from '../runtime-env.mjs';
 
-export function openRouterModel(value) {
-    check(typeof value === 'string' && value.trim(), 'OpenRouter requires an explicit model ID.');
-    return value.trim();
-}
+import { openRouterModel, openRouterProtocol, questionTypes } from './openrouter-profile.mjs';
+export { openRouterModel };
 
 /** Preserve provider-specific JSON options; routing controls are validated locally. */
 export function openRouterPreferences(input = {}) {
@@ -29,9 +27,9 @@ export function openRouterPreferences(input = {}) {
 }
 
 export function openRouterSettings(input = {}, { extraction = false } = {}) {
-    const options = optionsObject(input, ['apiKey', 'model', 'baseURL', 'providerPreferences',
-        ...(extraction ? [] : ['api']), ...TRANSPORT_FIELDS], 'OpenRouter native options');
-    const api = options.api ?? 'decisions';
+    const options = Object.assign(Object.create(null), optionsObject(input, ['apiKey', 'model', 'fallbackModel', 'allowModelFallback', 'baseURL', 'protocol', 'providerPreferences',
+        ...(extraction ? [] : ['api']), ...TRANSPORT_FIELDS], 'OpenRouter native options'));
+    const api = options.api === undefined ? 'decisions' : options.api;
     check(['decisions', 'systemone'].includes(api), 'Unknown OpenRouter Decisions API.', 'CONFIGURATION_ERROR');
     const endpoint = parseBaseURL(options.baseURL ?? 'https://openrouter.ai', { originOnly: true });
     const model = options.model === undefined ? undefined : openRouterModel(options.model);
@@ -39,7 +37,8 @@ export function openRouterSettings(input = {}, { extraction = false } = {}) {
     const maxRequestBytes = options.maxRequestBytes ?? 8 * 1024 * 1024;
     check(Number.isSafeInteger(maxRequestBytes) && maxRequestBytes > 0 && maxRequestBytes <= 67108864,
         'OpenRouter maxRequestBytes must be within 1 to 64 MiB.', 'CONFIGURATION_ERROR');
-    return { ...options, model, ...(extraction ? {} : { api }), providerPreferences, maxRequestBytes, baseURL: endpoint.baseURL };
+    const protocol = openRouterProtocol({ ...options, baseURL: endpoint.baseURL });
+    return { ...options, protocol, model, ...(extraction ? {} : { api }), providerPreferences, maxRequestBytes, baseURL: endpoint.baseURL };
 }
 
 // Keep resolved credentials private when grouping catalog lookups across models.
@@ -53,7 +52,7 @@ export function sameOpenRouterCatalog(provider, source) {
     const a = catalogContexts.get(provider);
     // Offline inspection may have only the normalized route configuration.
     const b = catalogContexts.get(source) ?? source;
-    return a.api === b.api && a.baseURL === b.baseURL && a.apiKey === b.apiKey &&
+    return a.protocol === b.protocol && a.api === b.api && a.baseURL === b.baseURL && a.apiKey === b.apiKey &&
         a.fetchImpl === b.fetchImpl && (a.maxRetries ?? 0) === (b.maxRetries ?? 0) &&
         (a.timeoutMs ?? DEFAULT_TIMEOUT_MS) === (b.timeoutMs ?? DEFAULT_TIMEOUT_MS) &&
         (a.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES) === (b.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES);
@@ -66,14 +65,17 @@ export function openRouterTransport(settings, provider) {
     const transport = new JsonTransport({ maxRetries: 0, ...options, baseURL: settings.baseURL,
         headers: { authorization: `Bearer ${key}` }, secrets: [key], errorDecoder: openRouterError });
     if (settings.api !== 'systemone') catalogContexts.set(provider, { ...options,
-        api: settings.api, baseURL: settings.baseURL, apiKey: key, transport });
+        protocol: settings.protocol, api: settings.api, baseURL: settings.baseURL, apiKey: key, transport });
     return transport;
 }
 
 /** Classify explicit admission failures for local recovery without exposing upstream input. */
-function openRouterError(_data, status, meta) {
+function openRouterError(data, status, meta) {
+    const accepted = data?.error?.metadata?.accepted_question_types;
+    const safe = Array.isArray(accepted) ? [...new Set(accepted.filter(type => questionTypes.includes(type)))] : [];
     const code = status === 429 ? 'RATE_LIMITED' : status === 503 ? 'CAPACITY_EXCEEDED' : 'HTTP_ERROR';
-    return new DecisionError(`OpenRouter returned HTTP ${status}.`, { ...meta, code, status, source: 'provider' });
+    return new DecisionError(`OpenRouter returned HTTP ${status}.`, { ...meta, code, status, source: 'provider',
+        ...(safe.length ? { acceptedQuestionTypes: safe } : {}) });
 }
 
 export function openRouterRequest(input, settings, allowed) {
@@ -98,7 +100,20 @@ export function openRouterResponse(input) {
     for (const key of ['input_tokens', 'output_tokens']) valid(Number.isSafeInteger(data.usage[key]) && data.usage[key] >= 0, 'Invalid token usage.');
     if (data.usage.cost !== undefined) valid(typeof data.usage.cost === 'number' && data.usage.cost >= 0, 'Invalid usage cost.');
     for (const key of ['id', 'provider']) valid(data[key] === undefined || typeof data[key] === 'string' && data[key].length > 0, 'Invalid response identity.');
+    valid(data.truncated === undefined || typeof data.truncated === 'boolean', 'Invalid truncation flag.');
+    valid(data.state_text == null || typeof data.state_text === 'string', 'Invalid state text.');
+    for (const key of ['state_tokens', 'image_tokens', 'schema_tokens', 'passes']) {
+        valid(data.usage[key] === undefined || Number.isSafeInteger(data.usage[key]) && data.usage[key] >= 0, 'Invalid token usage.');
+    }
     return data;
+}
+
+export function checkRefusals(answers, questions) {
+    const refusedQuestions = Object.keys(questions).flatMap((name, index) =>
+        Object.hasOwn(answers, name) && answers[name]?.type === 'refusal' ? [{ name, index }] : []);
+    if (refusedQuestions.length) throw new DecisionError('The model refused one or more questions.', {
+        code: 'MODEL_REFUSAL', refusedQuestions,
+    });
 }
 
 export function openRouterMeta(data, meta, model) {
@@ -111,7 +126,7 @@ const identifiable = card => isRecord(card) && typeof card.id === 'string' && ca
 
 async function readCatalogue(transport, endpoint, options, project) {
     const { data, meta } = await transport.request('GET', '/api/v1/models', undefined, options,
-        { endpoints: endpoint });
+        endpoint === 'decisions' ? { output_modalities: 'decisions' } : { endpoints: '/api/alpha/extractions' });
     return withResponseMeta(meta, () => {
         const catalogue = cloneJson(data, 'OpenRouter model catalogue', 'INVALID_RESPONSE');
         check(isRecord(catalogue) && Array.isArray(catalogue.data),
@@ -130,7 +145,7 @@ export function routingModelCards(provider, endpoint, signal) {
 }
 
 export function openRouterModels(transport, endpoint, options) {
-    return readCatalogue(transport, '/api/alpha/' + endpoint, options, ({ data: cards, ...metadata }) => {
+    return readCatalogue(transport, endpoint, options, ({ data: cards, ...metadata }) => {
         check(cards.every(identifiable), 'Invalid OpenRouter model catalogue.', 'INVALID_RESPONSE');
         return freezeJson({ ...metadata, models: cards.map(m => ({ ...m, name: m.id })) });
     });

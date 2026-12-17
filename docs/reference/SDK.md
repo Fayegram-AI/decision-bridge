@@ -26,17 +26,38 @@ const bridge = createBridge({
 });
 ```
 
-Select exactly one non-undefined `provider` (a `Provider` with an explicit kind) or `jev`
-(native Jev options). The explicit shortcut `createBridge({ jev: {} })` reads
+Choose one construction source. Use `provider` for an existing provider,
+`jev` for Jev options or `model` for an unambiguous native decision ID.
+The shortcut `createBridge({ jev: {} })` reads
 Jev's credentials and model defaults. Missing selection, null selectors, and
 simultaneous selections are configuration errors. The exported `BridgeOptions`
 type requires selection, and `createBridge` returns a `Bridge`.
-Selection uses own configuration properties: inherited `provider`, `jev`, or
-factory `type` properties do not select a provider, and their getters are not read.
+Use own properties for selectors. Inherited configuration properties cannot
+select a provider or model.
 The bridge's `provider`, `providerKind`, and `defaultModel` properties are read-only.
 `providerKind` is `decision` or `generative`, selected from the provider contract.
 Unknown options are errors, not ignored settings. Provider credentials are resolved
 at construction time; create a new provider after rotating credentials.
+
+### Model selection and fallback
+
+```javascript
+const pinned = createBridge({ model: 'gemini-decision-1' });
+const flexible = createBridge({ provider: createProvider({ type: 'gemini-decisions' }) });
+const task = { state: 'Build passed', questions: { ok: { type: 'noul', instructions: 'Did it pass?' } } };
+await pinned.evaluate(task);
+await flexible.evaluate({ ...task, model: 'gemini-decision-1' });
+await flexible.evaluate({ ...task, model: 'gemini-decision-2' });
+```
+
+A constructor `model` binds the client, even when it equals the default.
+Use an unbound provider for mixed batches. An omitted selection uses its
+intrinsic default, then its optional `fallbackModel`. Set `fallbackModel`
+on the provider or on a concrete route. A fallback alone cannot identify
+an SDK provider. Set `allowModelFallback` on the bridge
+or router to override the provider setting. The environment permission
+`DECISION_ALLOW_MODEL_FALLBACK` applies when neither sets a value.
+The SDK ignores the CLI's environment model IDs. See [selection rules](CONFIGURATION.md#model-selection).
 
 ### Provider transport options
 
@@ -56,11 +77,13 @@ guides. These are SDK options, not per-evaluation bridge options.
 
 Use `fetchImpl` to wrap or inject a fetch implementation in an application or
 local protocol test. The SDK supplies the destination URL, method, headers, body,
-abort signal, and `redirect: 'error'`. A wrapper must preserve those settings and
-return a standard byte-stream response; it owns the behavior of any replacement
-networking. The CLI's JSON configuration cannot contain functions, so this option
-is SDK-only. Cloudflare binding transport accepts the timeout, retry, and byte
-controls, but rejects `fetchImpl` and REST credential/endpoint options.
+abort signal, and `redirect: 'manual'`. Preserve those settings and return a
+standard byte-stream response. The SDK rejects redirects and responses marked as
+redirected before decoding them. The wrapper is responsible for honoring manual
+mode so the request stops at the original URL. This option is SDK-only because
+CLI JSON configuration cannot contain functions. Cloudflare binding transport
+accepts the timeout, retry, and byte controls, but rejects `fetchImpl` and REST
+credential/endpoint options.
 
 The bridge separately defaults to a 60,000 ms evaluation budget and a 1,000 ms
 timeout per observer. Call-level `timeoutMs` changes the bridge budget, while
@@ -74,8 +97,8 @@ they interact; [errors](ERRORS.md#retry-policy) lists retryable statuses.
 `questions`. Optional fields are `model`, `safetyIdentifier`, `promptCacheKey`
 and `promptCacheOptions`. Additional input and question forms require declared
 provider capabilities; see [OpenAI Decisions](../guides/OPENAI_DECISIONS.md) and
-[Cloudflare Clef](../guides/CLOUDFLARE_DECISIONS.md). The request model
-wins over the provider's configured default, which an omitted request model inherits.
+[Cloudflare Clef](../guides/CLOUDFLARE_DECISIONS.md). Any request model
+must agree with the client binding after alias resolution.
 OpenAI Decisions uses the `default` selector when its provider configuration omits
 `model`; `luna` and explicit `gpt-6-luna` are also supported. Its selectors
 resolve to upstream IDs within the provider. No default is assumed for a generative provider.
@@ -98,8 +121,11 @@ require HTTPS without credentials or fragments and are forwarded without fetchin
 Image parts may also specify `resolution: 'low' | 'medium' | 'high' | 'ultra_high'`;
 video parts accept `'low' | 'medium' | 'high'`. These controls require matching
 `imageResolutions` or `videoResolutions` capabilities, supplied by Gemini Decisions.
-Image `resolution` and a non-null `detail` are mutually exclusive. Resolution is
-unsupported on audio, documents and question content.
+Image `resolution` and a non-null `detail` are mutually exclusive. PDF parts
+accept low, medium or high resolution and optional `pageOptions` on providers
+advertising `documentResolutions` and `documentPageOptions` respectively.
+See [Gemini PDF rendering](../guides/GEMINI_DECISIONS.md#pdf-rendering).
+Audio and question content reject resolution controls.
 Image `url` and `dataUrl` are exclusive. Text/image
 parts may carry `promptCacheBreakpoint`. Remote HTTP(S) images and cache controls
 require their respective capabilities and are forwarded without URL fetching or
@@ -122,8 +148,16 @@ that invocation when client retries are configured.
 ### `bridge.getCapabilities(model?)` and `bridge.validate(request)`
 
 Capability lookup runs synchronously and reports supported features and limits.
-`validate` fills in the default model, makes a read-only request copy, and checks that
-the provider and preparation extensions support it, without calling the service.
+A lookup for a specific model does not change the bridge's binding.
+`validate` resolves the selection using the [model policy](#model-selection-and-fallback),
+returns a read-only request copy and checks provider and preparation extension
+support without calling the service.
+
+When you pass that copy to a different bridge, an explicit request model still
+applies. If the original bridge supplied the model, the receiving bridge makes
+its own selection. Spreading the copy into a new object or sending it as JSON
+makes the included `model` explicit.
+
 Features the adapter cannot encode fail with `UNSUPPORTED_CAPABILITY` before dispatch.
 Native OpenRouter reports `capabilityScope: 'adapter'` and the same encoding capabilities
 for all model IDs. [Automatic routing](../guides/ROUTING.md#openrouter-catalog)
@@ -212,8 +246,11 @@ application applies a threshold if it needs a boolean result.
 `choice(instructions, options)` accepts ordered objects with unique string or
 boolean `value` fields and optional text or structured JSON descriptions. Boolean `true` and string
 `"true"` remain distinct. `scoreLevels(instructions, levels)` accepts at least two
-ordered label/description objects. Provider preflight enforces structural requirements:
-OpenAI Decisions and Cloudflare require at least two choices; maximum service counts remain upstream.
+ordered label/description objects. OpenAI Decisions and Cloudflare require at
+least two choices. Provider preflight also checks model-specific limits.
+For example, [Clef 2](../guides/CLOUDFLARE_DECISIONS.md#embedded-images-and-limits)
+accepts at most 255 choices or 10 score levels per question. Services can
+apply additional limits.
 
 ## Returned data
 
@@ -277,15 +314,17 @@ does not calculate prices, cache savings or token estimates.
 | --- | --- |
 | `provider` | Bridge backend name; native Jev reports `typesafe` |
 | `providerKind` | `decision` or `generative`; authoritative provider classification, never response-selected |
-| `requestedModel` | Selected model after applying the provider default; OpenAI retains `default`, `luna`, or the explicit ID |
-| `resolvedModel` | Upstream model ID sent by OpenAI Decisions; optional for other providers |
+| `requestedModel` | Selected identifier before provider-specific resolution |
+| `resolvedModel` | Canonical execution identifier |
+| `reportedModel` | Identity supplied by the service when available |
+| `modelOrigin` | Selection source, one of `request`, `configuration`, `route`, `default`, `user-fallback` or `environment` |
 | `probabilitySource` | `native`, `elicited`, or custom/`unspecified` provenance |
 | `confidenceSource` | `native` or `unavailable` for built-in providers |
-| `modelSource` | `reported` or `requested` fallback for built-in providers |
+| `modelSource` | Whether the common result's `model` comes from the service (`reported`) or the selected ID (`requested`) |
 | `bridgeVersion`, `schemaVersion` | Package version and result contract version |
 | `attempts`, `requestId` | Transport diagnostics when supplied |
 | `gatewayLogId` | Cloudflare Gateway response identifier when reported |
-| `openaiDecisions`, `cloudflareDecisions` | Provider-specific reported usage and native answer/confidence metadata |
+| `openaiDecisions`, `cloudflareDecisions`, `geminiDecisions` | Provider-specific usage and native answer or confidence metadata |
 | `openRouter`, `upstreamProvider`, `responseId` | Native OpenRouter usage, serving provider and response identity when reported |
 | `durationMs` | Provider transport duration, including retries and body reading |
 | `totalDurationMs` | Bridge duration through observation |
@@ -309,8 +348,8 @@ known values, question IDs, distribution labels and refusal/error handling remai
 validated. All response data, including extensions, must satisfy JSON safety and
 resource limits. Request and operational option schemas remain strict.
 
-`schemaVersion` is selected by the highest applicable feature: 8 for explicit image
-or video `resolution`; 7 for document input,
+The highest applicable feature determines `schemaVersion`. Version 9 covers PDF
+resolution or page options, 8 covers explicit image or video resolution, 7 covers document input,
 remote audio/video or explicit remote MIME metadata; 6 for explicit JSON
 parts or `instructionParts`; 5 for conversation,
 remote-image URLs or prompt-cache controls; 4 for boxes; 3 for audio/video; 2 for
@@ -383,8 +422,8 @@ remain per-request failures. Maximum array length is
 10,000; concurrency is 1–64. Records retain input order and are either
 `{ index, ok: true, result }` or `{ index, ok: false, error }`.
 With `stopOnError`, already-started work completes and new work is marked
-`BATCH_SKIPPED`. Cancellation marks undispatched records `ABORTED`. There is no
-automatic model fallback. The CLI has a separate streaming JSONL implementation.
+`BATCH_SKIPPED`. Cancellation marks undispatched records `ABORTED`. A failed
+record never changes the model for another row. The CLI streams JSONL separately.
 
 ## Routing entry point
 
@@ -403,7 +442,7 @@ decision-assisted policies.
 | `evaluateRoutedBatch(router, requests, options?)` | Ordered decision records with `index`, `ok`, and `result` or `error` |
 | `extractRoutedBatch(router, requests, options?)` | The same batch record contract for extraction |
 
-Router options require `routes` and may include `defaultRoute`, `policyRevision`,
+Router options require `routes` and may include `defaultRoute`, `allowModelFallback`, `policyRevision`,
 `prepare`, `onAmbiguity`, `onResult`, `workTimeoutMs`, `clarificationTimeoutMs`,
 and `observerTimeoutMs`. Configure a concrete ID for direct execution or `auto`
 for deterministic or decision-assisted selection. A call must supply `route` if
@@ -412,8 +451,9 @@ may leave a single eligible target, which is selected without selector inference
 
 Call options are `route`, `candidates`, `labels`, `routingDescription`,
 `onAmbiguity`, `clarify`, `signal`, and `timeoutMs`. Candidates only narrow the
-automatic set. A request's `model` constrains eligible targets rather than
-overriding their configured models. Call `timeoutMs` bounds total elapsed time,
+automatic set. A request's `model` must agree with route and client bindings.
+For unbound targets it takes precedence over defaults and fallbacks.
+Call `timeoutMs` bounds total elapsed time,
 including clarification and queues; the router separately budgets work and
 active clarification. `inspect` is synchronous and offline, reports provisional
 checks, and does not execute preparation or initialize factories.
@@ -433,8 +473,10 @@ for complete policy, callback, selector, recovery and diagnostic behavior.
 
 ## Additional exports
 
-- `createProvider(config)`: factory requiring an explicit `type` equal to `jev`,
-  `openai-decisions`, `cloudflare-decisions`, `openrouter-decisions`, or `gemini-decisions`.
+- `createProvider(config)` accepts a recognized native decision `model` or a `type` of
+  `jev`, `openai-decisions`, `cloudflare-decisions`, `openrouter-decisions` or `gemini-decisions`.
+- `OpenRouterDecisionsProvider.createUnifiedDecision(request, options?)` sends
+  [mixed v1 questions](../guides/OPENROUTER_NATIVE.md#unified-questions) in one native request.
 - `JevProvider`, `OpenAIDecisionsProvider`, `CloudflareDecisionsProvider`,
   `OpenRouterDecisionsProvider`, `GeminiDecisionsProvider`: native provider classes.
 - `box(instructions)` and `JevProvider.createDecision(request, options?)`:
@@ -591,5 +633,8 @@ See the [CLI reference](CLI.md) for extraction and Live command namespaces.
 Each service checks its own quotas, request-count limits, model context, media limits
 and Gateway acceptance. Offline validation checks request structure and configured local
 resource limits. The SDK and CLI do not estimate token counts or enforce
-requests-per-minute or tokens-per-minute limits. Explicit transport budgets can select
-up to 64 MiB for these dedicated operations. See [provider transport options](#provider-transport-options) for defaults.
+requests-per-minute or tokens-per-minute limits. OpenRouter extraction request
+and response budgets can each reach 64 MiB. Clairic responses have the same
+ceiling, but [Clairic requests](../guides/EXTRACTION.md#images-binding-and-gateway)
+are capped at 16 MiB even with a larger configured budget. See
+[provider transport options](#provider-transport-options) for defaults.

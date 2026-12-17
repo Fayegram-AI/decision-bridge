@@ -20,7 +20,7 @@ async function invoke(args, input, context = {}) {
 test('extraction namespace defaults to Clairic and validates/initializes without credentials', async t => {
     const valid = await invoke(['extraction', 'validate', '-'], request);
     assert.equal(valid.code, 0, valid.stderr);
-    assert.deepEqual(JSON.parse(valid.stdout), { valid: true, operation: 'extraction', validationScope: 'provider', fieldCount: 1, model: 'clairic' });
+    assert.deepEqual(JSON.parse(valid.stdout), { valid: true, operation: 'extraction', validationScope: 'provider', fieldCount: 1, model: 'clairic', resolvedModel: 'clairic', modelOrigin: 'default' });
     const mismatch = await invoke(['extraction', 'validate', '-', '--provider', 'jev'], request);
     assert.equal(mismatch.code, 2);
     const cwd = await temporaryWorkspace(t);
@@ -54,7 +54,7 @@ test('CLI inspection and the installed config schema admit Clairic field rules',
             { effect: 'prefer', when: { fieldTypes: ['object'] }, routes: ['cf'] },
         ] },
         cf: { operation: 'extraction', config: { provider: 'cloudflare-extraction', accountId: 'account' } },
-        or: { operation: 'extraction', config: { provider: 'openrouter-extraction', model: 'cloudflare/clairic' } },
+        or: { operation: 'extraction', model: 'cloudflare/clairic', config: { provider: 'openrouter-extraction' } },
     } };
     const env = { CLOUDFLARE_API_TOKEN: 'fixture', OPENROUTER_API_KEY: 'fixture' };
     const { default: Ajv } = await import('ajv/dist/2020.js');
@@ -76,11 +76,11 @@ test('extraction preflight rejects an invalid profile model even when the reques
     for (const command of ['validate', 'run']) {
         const result = await invoke(['extraction', command, ...flags], input, { cwd });
         assert.notEqual(result.code, 0);
-        assert.match(result.stderr, /UNSUPPORTED_CAPABILITY/);
-        assert.match(result.stderr, /Unsupported extraction model/);
+        assert.match(result.stderr, /CONFIGURATION_ERROR/);
+        assert.match(result.stderr, /incompatible/);
     }
     const overridden = await invoke(['extraction', 'validate', ...flags, '--model', 'clairic-flash'], input, { cwd });
-    assert.equal(overridden.code, 0, overridden.stderr);
+    assert.equal(overridden.code, 2, overridden.stderr);
 });
 
 test('extraction runs REST and streams mixed JSONL results through its own operation', async t => {
@@ -131,7 +131,7 @@ test('extraction provider switching clears inherited credentials and options', a
     await writeFile(join(cwd, 'config.json'), JSON.stringify({ provider: 'jev', model: 'jev-preview', apiKeyEnv: 'OLD_KEY',
         baseURL: 'https://old.example', dangerZone: { images: true } }));
     const loaded = await loadConfig({ cwd, configPath: 'config.json', env: {}, overrides: { provider: 'cloudflare-extraction' } });
-    assert.equal(loaded.config.model, 'clairic');
+    assert.equal(loaded.config.model, undefined);
     assert.equal(loaded.config.apiKeyEnv, undefined);
     assert.equal(loaded.config.baseURL, undefined);
     assert.equal(loaded.config.dangerZone, undefined);

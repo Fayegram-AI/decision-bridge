@@ -1,6 +1,7 @@
 # Configurable routing
 
-Requires **0.1.4 or later**. See [version availability](../README.md#version-availability).
+Routing requires **0.1.4 or later**. The model binding and fallback rules below
+apply to **0.1.11**. See [version availability](../README.md#version-availability).
 
 Use `/routing` to choose among the providers and models you configure. Each route gives
 a target a name, such as `fast` or `multimodal`. Pass that name to choose it directly,
@@ -30,15 +31,17 @@ const router = createDecisionRouter({
             priority: ['fast', 'multimodal'],
         },
         fast: {
+            model: 'clef-flash',
             config: {
-                type: 'cloudflare-decisions', model: 'clef-flash',
+                type: 'cloudflare-decisions',
                 accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
                 apiKey: process.env.CLOUDFLARE_API_TOKEN,
             },
         },
         multimodal: {
             enabled: false,
-            config: { type: 'cloudflare-decisions', model: 'clef-omni' },
+            model: 'clef-omni',
+            config: { type: 'cloudflare-decisions' },
         },
     },
 });
@@ -69,6 +72,29 @@ Concrete decision routes accept exactly one of:
   Successful initialization is cached by the router. Initialization failures are
   configuration errors, not an indication to silently exclude the route.
 
+### Model bindings and fallback
+
+Set `model` on the route to pin an ID. Leave it out to accept different
+compatible requests. SDK `config.type` and CLI `config.provider` may be
+omitted for recognized route models. In an SDK registry, specify the connection
+credentials even when the router infers the provider. For example, add this
+entry to `routes` with `GEMINI_API_KEY` set in the application environment.
+
+```javascript
+const gemini = {
+    model: 'gemini-decision-2',
+    config: { apiKey: process.env.GEMINI_API_KEY },
+};
+```
+
+A supplied client's existing binding still applies. Move nested `config.model`
+and `config.options.model` values to `route.model`.
+
+The candidate uses an intrinsic default before an optional `route.fallbackModel`.
+The latter replaces an inherited provider fallback for that route only.
+Router `allowModelFallback` overrides the provider permission. Registries never
+read `DECISION_MODEL` or `JEV_MODEL`. A selector resolves its own model independently.
+
 Generative providers/factories require `allowGenerative: true`; results retain
 elicited probability provenance. Extraction routes use
 `config` with type `cloudflare-extraction` or `openrouter-extraction`, or an existing
@@ -87,7 +113,8 @@ as duplicates.
 
 For extraction, create a router with `createExtractionRouter` from the same
 subpath and call `router.extract(request)`. The request contains common extraction
-`fields` and `state`/`images`; the result remains `{ extraction, meta }` with
+`fields` and input such as `state`, `images` or Cloudflare `documents`.
+The result remains `{ extraction, meta }` with
 `meta.routing` added. See the [extraction guide](EXTRACTION.md) for field types.
 Routing does not apply to Live connections or native decision envelopes.
 
@@ -111,9 +138,28 @@ A target is eligible only if it is enabled, locally configured, and able to hand
 operation and request. The router checks the requested model, supported features, input
 order, media and encoded request size, experimental opt-ins, hard rules and cooldowns.
 Where a built-in provider recognizes equivalent model aliases, the router treats them as
-the same model. A request's `model` limits which targets can be selected; it does not
-change a route's configured model. Direct calls still check the provider's requirements,
+the same model. On an unbound route, a compatible request model takes precedence
+over the provider default. On a pinned route, the request must match the binding.
+Direct calls still check the provider's requirements,
 but do not apply auto rules or cooldowns.
+
+An incompatible implicit default can yield to an existing automatic policy.
+A route explicitly selected by the caller stays direct. In mixed automatic
+registries, recognized native IDs retain their owner even if that connection
+is unavailable. Bind unfamiliar upstream IDs to a destination or specify a
+concrete route. OpenRouter Decisions, System One and Chat are separate APIs.
+The router skips SDK factories excluded by a route binding or candidate
+restriction. A skipped factory cannot establish that all routes
+use OpenRouter, even after another call has initialized it. Select the
+OpenRouter route directly to send a literal ID in that case.
+
+When several APIs match an explicit ID, disambiguate with a binding, a direct route
+or clarification. Priority and the decision selector cannot resolve that ambiguity.
+
+Preparation may omit a selected model. The router restores it before preflight.
+It rejects adding or replacing the selection. Recovery for an explicit model
+requires another authorized connection serving the same model and API.
+Automatic calls without a caller or client pin can use other configured models.
 
 `rules` are ordered objects with `effect`, `when`, and ordered `routes`:
 
@@ -143,16 +189,16 @@ custom initialization is needed, `validationScope` is `structure` and `outcome` 
 
 ## OpenRouter catalog
 
-When Core chooses a native OpenRouter Decisions or Extractions model, it checks
+When the router chooses a native OpenRouter Decisions or Extractions model, it checks
 the request's input types against each model's advertised `architecture.input_modalities`.
 Documents use the catalog's `file` label. Naming a route or supplying a request
 `model` bypasses discovery. System One and generative presets use their existing
 selection policies.
 
-The router fetches the endpoint catalog on demand and keeps input types in
-memory for eight hours. The first selection that needs them after expiry
+The router separates catalogs by operation, origin, credentials, protocol and
+transport settings. It caches advertised inputs for eight hours. The first selection that needs them after expiry
 refreshes them. If a rule or priority guarantees a winner outside the catalog
-and failover is disabled, Core skips the lookup. Concurrent calls share the
+and failover is disabled, the router skips the lookup. Concurrent calls share the
 lookup within the same endpoint, origin, account and transport. Each CLI
 process starts cold.
 
@@ -172,10 +218,10 @@ A fresh entry that omits a required input excludes the model. Among eligible
 OpenRouter candidates, a fresh match takes precedence over a stale match,
 then an unknown. Other providers remain in contention. Required rules apply
 before this comparison. Preferences and priority apply afterward. If discovery
-fails, Core keeps the previous catalog and waits 30 seconds before retrying.
+fails, the router keeps the previous catalog and waits 30 seconds before retrying.
 Stale omissions, missing or conflicting entries and opaque state yield unknown
 support. Structured question instructions or rubric descriptions can contain
-additional media. Core can still rule out a model that lacks a known input,
+additional media. The router can still rule out a model that lacks a known input,
 but otherwise reports `unknown` for these questions.
 
 `inspect().routes` and `meta.routing.candidates` report `catalog.freshness`
@@ -200,8 +246,9 @@ const selector = {
 };
 ```
 
-Register `judge` as an enabled **decision** route with a model and complete local
-configuration. The thresholds above are examples; choose values based on your own
+Register `judge` as an enabled **decision** route with complete local configuration.
+Its model must resolve independently of the execution request, through a binding,
+an intrinsic default or a permitted fallback. Choose thresholds based on your own
 evaluations. When running without clarification, decision-assisted mode requires both
 thresholds and a ready selector, even if only one execution target remains eligible. The
 router selects that sole target locally without calling the selector.
@@ -305,7 +352,9 @@ Recovery is off by default. `auto.failover: { routes: ['backup'], maxAttempts: 2
 enables ordered cross-route recovery. All fallbacks must also be candidates and
 pass the same hard restrictions on the prepared request. `maxAttempts` counts
 execution targets dispatched, including the initial target; the default is two.
-Each target is attempted at most once per call. A target that becomes unavailable
+Each target is attempted at most once per call. Two routes that reuse the same
+connection, API and resolved model count as one dispatch destination.
+A target that becomes unavailable
 before dispatch can be skipped in favor of a configured eligible fallback without
 consuming an execution attempt. Without configured failover, this returns
 `ROUTE_UNAVAILABLE`.
@@ -335,8 +384,11 @@ budget; unsupported targets remain excluded.
 
 Results retain the executed provider, model and probability provenance.
 `meta.routing` adds requested/selected IDs, method, optional policy revision,
-candidate statuses, selector identity/usage, execution attempts/usage, and work,
-clarification and wall durations. Unknown usage stays null. Deterministic
+candidate statuses, selector and execution usage, and work, clarification and
+wall durations.
+Each entry in `meta.routing.attempts` includes `requestedModel`, `resolvedModel`
+and `modelOrigin`. Use these alongside `route` to identify which connection and
+model each attempt used. Unknown usage stays null. Deterministic
 selection has no model-assigned probability. Errors retain terminal provider codes
 and attach bounded routing diagnostics. Additional routing errors are
 `NO_ELIGIBLE_ROUTE`, `ROUTING_AMBIGUOUS`, `ROUTE_UNAVAILABLE`,
@@ -355,7 +407,8 @@ Set `schemaVersion: 2` and store each provider's settings inside a named route:
     "routes": {
         "auto": { "policy": "deterministic", "candidates": ["primary"] },
         "primary": {
-            "config": { "provider": "jev", "model": "jev-latest", "apiKeyEnv": "MY_JEV_KEY" }
+            "model": "jev-latest",
+            "config": { "provider": "jev", "apiKeyEnv": "MY_JEV_KEY" }
         }
     }
 }
@@ -377,9 +430,9 @@ determine that no route can execute them.
 Unknown registry references and cross-field semantics are checked at runtime in
 addition to the editor schema's structural checks.
 
-Single-provider profiles retain their precedence. Routing registries ignore
-`DECISION_*` provider/model selection variables and reject provider/model/transport
-override flags. Edit the concrete configuration and select with `--route`.
+Registries ignore provider and model environment selectors. Use `--route`
+for an explicit destination and `--model` to constrain eligible models.
+Provider and transport overrides belong in the concrete configuration.
 Each route's `apiKeyEnv` still resolves through the environment and optional
 `--env-file`. Custom module paths are relative to the configuration file.
 

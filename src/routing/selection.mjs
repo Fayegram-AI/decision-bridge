@@ -35,9 +35,10 @@ async function assisted(ticket, state) {
     try {
         return await ticket.budget.run('work', async signal => {
             const context = selectorRequest(ticket.request, operation,
-                ticket.report.verified.map(id => registry.get(id)), policy, ticket.call);
+                ticket.report.verified.map(id => ticket.report.entries.find(item => item.id === id)), policy, ticket.call);
             const provider = await target.initialize(signal);
-            const request = target.preflight(context.request);
+            check(target.resolve().state === 'selected', 'Selector needs a model.', 'CONFIGURATION_ERROR');
+            const { request } = target.preflight(context.request);
             const bridge = createBridge({ provider });
             const result = await bridge.evaluate(request, { signal });
             Object.assign(selectorMeta, { provider: result.meta.provider.slice(0, 256), model: result.model.slice(0, 256), usage: usageSnapshot(result.usage) });
@@ -62,6 +63,7 @@ async function assisted(ticket, state) {
 }
 
 function localSelection(policy, report) {
+    if (report.apiConflict) return;
     const needsSelector = policy.policy === 'decision-assisted' && policy.selector?.when === 'multiple' && report.verified.length > 1;
     return needsSelector ? undefined : localChoice(policy, report.verified, report.facts);
 }
@@ -81,8 +83,8 @@ export async function selectRoute(ticket, state) {
             const refreshed = localSelection(policy, ticket.report);
             if (refreshed) return refreshed;
             const response = await ticket.budget.run('human', signal => ticket.clarify(freezeJson({
-                operation: state.operation, requestedRoute: 'auto', candidates: ticket.report.verified.map(id => publicTarget(registry.get(id))),
-                selectorAvailable: selectorReadiness(policy, registry).ready,
+                operation: state.operation, requestedRoute: 'auto', candidates: ticket.report.verified.map(id => publicTarget(ticket.report.entries.find(item => item.id === id))),
+                selectorAvailable: !ticket.report.apiConflict && selectorReadiness(policy, registry).ready,
             }), Object.freeze({ signal })), policy.clarification?.timeoutMs);
             const answer = cloneJson(response, 'clarification answer', 'VALIDATION_ERROR');
             optionsObject(answer, ['action', 'route'], 'Clarification answer');
@@ -93,9 +95,11 @@ export async function selectRoute(ticket, state) {
                 check(ticket.report.verified.includes(answer.route), 'Clarification must select a currently eligible concrete route.');
                 return { id: answer.route, method: 'clarification' };
             }
+            check(!ticket.report.apiConflict, 'Select an explicit OpenRouter API.', 'ROUTING_AMBIGUOUS');
             check(policy.policy === 'decision-assisted', 'Deterministic routing cannot invoke a selector.', 'CONFIGURATION_ERROR');
         } finally { ticket.admission?.done(); }
     } else ticket.admission?.done();
+    check(!ticket.report.apiConflict, 'Select an explicit OpenRouter API.', 'ROUTING_AMBIGUOUS');
     if (policy.policy === 'decision-assisted') return assisted(ticket, state);
     throw new DecisionError('Multiple eligible routes remain; configure priority, rules or onAmbiguity.', { code: 'ROUTING_AMBIGUOUS' });
 }

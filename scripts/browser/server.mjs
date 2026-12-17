@@ -16,10 +16,15 @@ export async function serveBundle(dist) {
     }
     let requests = 0;
     const server = createServer((request, response) => {
-        const path = new URL(request.url, 'http://localhost').pathname;
+        const { pathname: path, searchParams } = new URL(request.url, 'http://localhost');
         if (request.method === 'POST' && path === endpoint) {
             requests++;
             request.resume();
+            if (searchParams.has('redirect')) {
+                response.writeHead(307, { location: endpoint });
+                response.end();
+                return;
+            }
             response.writeHead(200, { 'content-type': 'application/json' });
             response.end(JSON.stringify({ success: true, result: nativeResult }));
             return;

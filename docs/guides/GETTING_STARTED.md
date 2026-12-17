@@ -23,14 +23,14 @@ npm install @fayegram-ai/decision-bridge
 To pin a version, append its number. For example:
 
 ```bash
-npm install @fayegram-ai/decision-bridge@0.1.10
+npm install @fayegram-ai/decision-bridge@0.1.11
 ```
 
 To download and install that version as a package archive:
 
 ```bash
-npm pack @fayegram-ai/decision-bridge@0.1.10
-npm install ./fayegram-ai-decision-bridge-0.1.10.tgz
+npm pack @fayegram-ai/decision-bridge@0.1.11
+npm install ./fayegram-ai-decision-bridge-0.1.11.tgz
 ```
 
 The installed package contains the SDK, declarations, command runner, examples,
@@ -101,8 +101,8 @@ decides how to use them; the SDK does not route messages or execute actions.
 Change `state` and the question instructions/criteria on each call. No prompt
 registration is required. Reuse the bridge for subsequent requests. To choose
 a Jev model explicitly, construct it with `createBridge({ jev: { model: 'YOUR_MODEL' } })`,
-using an ID available to your account. An individual request's `model` overrides
-that default. See the [SDK reference](../reference/SDK.md) for scores, result
+using an ID available to your account. Omit the provider model to allow
+per-request selection. See the [SDK reference](../reference/SDK.md) for scores, result
 metadata, cancellation, batching, and extensions.
 
 Creating a bridge can fail if configuration is invalid or credentials are missing.

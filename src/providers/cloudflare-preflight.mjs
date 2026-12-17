@@ -3,7 +3,7 @@ import { optionsObject } from '../options.mjs';
 import { cloneJson, freezeJson, isRecord, validateRequest } from '../validation.mjs';
 import { assertCapabilities, builtInCapabilities } from '../capabilities.mjs';
 import { serializeRequestBody } from '../transport.mjs';
-import { cloudflareModel, cloudflareGateway, validateCloudflareLimits, cloudflareRequestLimit } from './cloudflare-profile.mjs';
+import { CLOUDFLARE_MODELS, CLOUDFLARE_DEFAULT_MODEL, cloudflareModel, cloudflareGateway, validateCloudflareLimits, cloudflareRequestLimit } from './cloudflare-profile.mjs';
 import { validateCloudflareImages } from './cloudflare-images.mjs';
 import { validateCloudflareMedia } from './cloudflare-media.mjs';
 import { encodeCloudflareDecision } from './cloudflare-codec.mjs';
@@ -34,15 +34,24 @@ export function preflightCloudflareDecision(input, options = {}) {
     check(!Object.hasOwn(request, 'model') || (typeof request.model === 'string' && request.model.trim()),
         'Cloudflare native model must be a nonempty string when provided.');
     const model = cloudflareModel(request.model ?? settings.model);
-    check(model === 'clef-omni' || !['audio', 'videos'].some(key => Object.hasOwn(request, key)),
+    const profile = CLOUDFLARE_MODELS[model];
+    check(profile.omni || !['audio', 'videos'].some(key => Object.hasOwn(request, key)),
         'Audio and video require clef-omni.', 'UNSUPPORTED_CAPABILITY');
     const common = validateRequest({ model, state: request.state, questions: request.questions }, model);
-    for (const [id, question] of Object.entries(common.questions)) {
+    const questions = Object.entries(common.questions);
+    check(questions.length <= (profile.maxQuestions ?? Infinity), 'Too many Cloudflare questions.');
+    for (const [id, question] of questions) {
+        check(['choice', 'noul', 'score'].includes(question.type) && !Object.hasOwn(question, 'instructionParts'),
+            'Clef requires native choice, noul or score questions with instructions.');
+        check(id.length <= (profile.maxQuestionIdLength ?? Infinity), 'Cloudflare question ID exceeds the model limit.');
+        if (question.type === 'score') check(question.criteria?.length <= (profile.maxScoreLevels ?? Infinity),
+            'Too many Cloudflare score levels.');
         check(/^[A-Za-z0-9_.-]+$/.test(id), 'Cloudflare question IDs must use letters, digits, _, ., or -.');
         check(!Object.hasOwn(question, 'options') && !Object.hasOwn(question, 'levels'),
             'Cloudflare native questions use criteria; typed choices and levels belong to the common API.');
-        if (question.type === 'choice') check(Object.keys(question.criteria).length >= 2,
-            'Cloudflare choice questions require at least two options.');
+        if (question.type === 'choice') check(Object.keys(question.criteria).length >= 2 &&
+            Object.keys(question.criteria).length <= (profile.maxChoiceOptions ?? Infinity),
+            'Cloudflare choice questions require at least two options within the model limit.');
     }
     const execution = Object.hasOwn(request, 'options') ? request.options : {};
     check(isRecord(execution) && Object.keys(execution).every(key => key === 'rejectIfBusy') &&
@@ -60,7 +69,16 @@ export function preflightCloudflareDecision(input, options = {}) {
         ...(rejectIfBusy ? { options: { rejectIfBusy } } : {}) };
     serializeRequestBody(settings.transport === 'binding' ? cloudflareBindingBody(result, settings.gateway) : result,
         cloudflareRequestLimit(model, settings.maxRequestBytes));
-    if (Object.hasOwn(request, 'images')) validateCloudflareImages(request.images);
+    if (Object.hasOwn(request, 'images')) {
+        check(Array.isArray(request.images) && request.images.length <= (profile.maxImages ?? Infinity),
+            'Invalid Cloudflare image count.');
+        let decoded = 0;
+        validateCloudflareImages(request.images, { checkBytes(size) {
+            decoded += size;
+            check(decoded <= (profile.maxImageBytes ?? Infinity),
+                'Cloudflare decoded image bytes exceed the model limit.', 'REQUEST_TOO_LARGE');
+        } });
+    }
     validateCloudflareMedia(request);
     return freezeJson(result);
 }
@@ -68,7 +86,7 @@ export function preflightCloudflareDecision(input, options = {}) {
 /** Prepare once for common runtime calls; validation and CLI reuse this same path. */
 export function prepareCommonCloudflareDecision(input, options = {}) {
     const settings = settingsFor(options);
-    const common = validateRequest(input, settings.model ?? 'clef');
+    const common = validateRequest(input, settings.model ?? CLOUDFLARE_DEFAULT_MODEL);
     const request = { ...common, model: cloudflareModel(common.model) };
     assertCapabilities(request, builtInCapabilities('cloudflare-decisions', request.model));
     if (request.input) {

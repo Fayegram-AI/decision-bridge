@@ -1,3 +1,4 @@
+import type { ModelMetadata } from './index.mjs';
 /** Native Jev JSON assets; file reading and image preparation remain caller-owned. */
 import type { State, ChoiceQuestion, NoulQuestion, ScoreQuestion, BoxQuestion, ProviderResult } from './index.d.mts';
 
@@ -11,6 +12,6 @@ export interface JevDecisionRequest<Q extends JevQuestions = JevQuestions> {
     readonly assets?: Readonly<Record<string, JevImageAsset>>;
 }
 export type JevDecisionResponse<Q extends JevQuestions = JevQuestions> = Omit<ProviderResult<Q>, 'meta'>;
-export interface JevTransportMetadata {
+export interface JevTransportMetadata extends ModelMetadata {
     readonly requestedModel: string; readonly durationMs: number; readonly attempts: number; readonly requestId?: string;
 }

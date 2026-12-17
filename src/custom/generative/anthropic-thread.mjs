@@ -32,10 +32,11 @@ export function anthropicError(data, status, meta) {
 
 export function createAnthropicThread(input, { model, maxRequestBytes, timeoutMs, build, send, parse }) {
     // Defaults apply only to omitted values; explicit nulls must reach validation.
-    const { questions, model: threadModel = model, maxTurns = 128,
+    // The caller has already resolved the selector against the provider's binding and policy.
+    const { questions, maxTurns = 128,
         maxHistoryBytes = Math.min(8 * 1024 * 1024, maxRequestBytes) } =
         optionsObject(input, ['questions', 'model', 'maxTurns', 'maxHistoryBytes'], 'Anthropic thread');
-    const fixed = freezeJson(validateRequest({ state: '', questions, model: threadModel }, model ?? ''));
+    const fixed = freezeJson(validateRequest({ state: '', questions, model }));
     // Validate the preset's capabilities and response schema before retaining any state.
     build(fixed);
     check(Number.isSafeInteger(maxTurns) && maxTurns > 0 && maxTurns <= 1000000, 'Invalid thread turn budget.', 'CONFIGURATION_ERROR');

@@ -1,3 +1,4 @@
+import { executeModel, clientOptions } from '../../client-selection.mjs';
 import { optionsObject, TRANSPORT_FIELDS } from '../../options.mjs';
 import { DecisionError, withResponseMeta, requireCondition as check } from '../../errors.mjs';
 import { cloneJson, isRecord, validateRequest } from '../../validation.mjs';
@@ -19,7 +20,7 @@ export class OpenAICompatibleProvider {
   constructor(options = {}) {
     const { apiKey, model, baseURL = 'https://api.openai.com/v1',
     responseFormat = 'json_schema', tokenParameter = 'max_completion_tokens',
-    maxTokens = 4096, parameters = {}, ...transportOptions } = optionsObject(options,
+    maxTokens = 4096, parameters = {}, ...transportOptions } = clientOptions(this, new.target === OpenRouterProvider ? 'openrouter' : 'openai-compatible', options,
       ['apiKey', 'model', 'baseURL', 'responseFormat', 'tokenParameter', 'maxTokens', 'parameters', ...TRANSPORT_FIELDS], 'OpenAI-compatible options');
     const endpoint = parseBaseURL(baseURL);
     // Never send an ambient OpenAI key to a caller-specified third-party endpoint.
@@ -39,7 +40,11 @@ export class OpenAICompatibleProvider {
       headers: key === null ? {} : { authorization: `Bearer ${key}` }, secrets: key === null ? [] : [key] });
   }
 
-  async evaluate(input, options = {}) {
+  evaluate(input, options = {}) {
+      return executeModel(this, input, options, this.#evaluate);
+  }
+
+  async #evaluate(input, options) {
     const request = validateRequest(input, this.defaultModel ?? '');
     assertCapabilities(request, this.getCapabilities(request.model));
     const prompt = buildPrompt(request);
@@ -88,11 +93,13 @@ export class OpenAICompatibleProvider {
 
 export class OpenRouterProvider extends OpenAICompatibleProvider {
   name = 'openrouter';
+  getCapabilities() { return { ...LEGACY_CAPABILITIES, capabilityScope: 'adapter' }; }
   constructor(configuration = {}) {
     const { apiKey = providerEnvironmentValue('OPENROUTER_API_KEY'), parameters = {}, ...options } = optionsObject(configuration,
-      ['apiKey', 'model', 'responseFormat', 'tokenParameter', 'maxTokens', 'parameters', ...TRANSPORT_FIELDS], 'OpenRouter options');
+      ['apiKey', 'model', 'allowModelFallback', 'fallbackModel', 'responseFormat', 'tokenParameter', 'maxTokens', 'parameters', ...TRANSPORT_FIELDS], 'OpenRouter options');
     const safeParameters = cloneJson(parameters, 'parameters', 'CONFIGURATION_ERROR');
     check(isRecord(safeParameters), 'parameters must be an object.', 'CONFIGURATION_ERROR');
+    check(!Object.hasOwn(safeParameters, 'models'), 'OpenRouter model selection belongs on the request.', 'CONFIGURATION_ERROR');
     check(safeParameters.provider === undefined || isRecord(safeParameters.provider),
       'OpenRouter provider routing settings must be an object.', 'CONFIGURATION_ERROR');
     super({ ...options, apiKey, baseURL: 'https://openrouter.ai/api/v1', tokenParameter: options.tokenParameter ?? 'max_tokens',

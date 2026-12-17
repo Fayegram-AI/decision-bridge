@@ -52,7 +52,11 @@ export async function runRoutingCli(command, positionals, values, loaded, contex
     const path = values.input ?? positionals[1];
     check(command === 'init' || path, 'Routing commands require an explicit request file or -.', 'USAGE_ERROR');
     if (command === 'init') {
-        const result = await initializeRouting(resolve(cwd, positionals[1] ?? '.'), loaded.config, extracting, loaded.moduleBase);
+        check(!values.interactive && !values['no-interactive'] && !values['no-routing-prompt'],
+            'Routing prompts apply during execution.', 'USAGE_ERROR');
+        check(loaded.config.schemaVersion !== 2 || loaded.invocation === undefined && loaded.permission === undefined,
+            'Use route.model and registry allowModelFallback in an existing routing configuration.', 'CONFIGURATION_ERROR');
+        const result = await initializeRouting(resolve(cwd, positionals[1] ?? '.'), loaded.config, extracting, loaded.moduleBase, values.route);
         stdout.write(JSON.stringify(result, null, 2) + '\n'); return 0;
     }
     const tty = !!stdin.isTTY && !!stderr.isTTY && path !== '-';
@@ -62,6 +66,8 @@ export async function runRoutingCli(command, positionals, values, loaded, contex
     if (interactive) options.onAmbiguity = promptHandler(stdin, stderr);
     const router = (extracting ? createExtractionRouter : createDecisionRouter)(options);
     const call = { signal, ...(values.route === undefined ? {} : { route: values.route }), clarify: interactive };
+    const runtime = routerInternals.get(router);
+    const constrain = input => runtime.constrain(input, call, loaded.invocation);
     const maxInputBytes = extracting ? 64 * 1024 * 1024 : Math.max(64 * 1024 * 1024,
         ...Object.values(loaded.config.routes).filter(route => route.enabled !== false && route.operation !== 'extraction'
             && !route.config?.provider.endsWith('-extraction'))
@@ -71,14 +77,13 @@ export async function runRoutingCli(command, positionals, values, loaded, contex
     const writer = await createWriter({ output: values.output, force: values.force, stdout, cwd, signal });
     try {
         if (command === 'inspect' || command === 'validate') {
-            const report = router.inspect(await readJson(path, io), call);
+            const report = router.inspect(constrain(await readJson(path, io)), call);
             if (command === 'validate') check(report.outcome !== 'impossible', 'No route can execute this request.', 'NO_ELIGIBLE_ROUTE');
             await writer.write(JSON.stringify({ ...(command === 'validate' ? { valid: true } : {}), ...report }, null, values.compact ? 0 : 2) + '\n');
         } else if (command === 'evaluate') {
-            const result = await router[extracting ? 'extract' : 'evaluate'](await readJson(path, io), call);
+            const result = await router[extracting ? 'extract' : 'evaluate'](constrain(await readJson(path, io)), call);
             await writer.write(JSON.stringify(result, null, values.compact ? 0 : 2) + '\n');
         } else {
-            const runtime = routerInternals.get(router);
             const gate = clarificationGate();
             let failed = false;
             let order = 0;
@@ -86,7 +91,7 @@ export async function runRoutingCli(command, positionals, values, loaded, contex
                 const index = order++;
                 try {
                     if (row.error) return { line: row.line, ok: false, error: row.error };
-                    const ticket = await runtime.prepare(row.input, call, { wait: () => gate.wait(index), done: () => gate.done(index) });
+                    const ticket = await runtime.prepare(constrain(row.input), call, { wait: () => gate.wait(index), done: () => gate.done(index) });
                     return { line: row.line, ok: true, result: await runtime.execute(ticket) };
                 } catch (error) { return { line: row.line, ok: false, error: scrub(publicError(error)) }; }
                 finally { gate.done(index); }

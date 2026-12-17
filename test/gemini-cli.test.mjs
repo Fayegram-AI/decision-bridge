@@ -23,7 +23,7 @@ test('Gemini offline CLI validation accepts native/common documents without cred
     for (const [request, extra] of [[nativeRequest, ['--native']], [common, []]]) {
         const result = await invoke(['validate', '-', '--provider', 'gemini-decisions', ...extra], JSON.stringify(request));
         assert.equal(result.code, 0, result.stderr);
-        assert.equal(JSON.parse(result.stdout).model, 'gemini-decision-1');
+        assert.equal(JSON.parse(result.stdout).model, 'gemini-decision-2');
     }
     assert.equal((await invoke(['validate', '-', '--provider', 'gemini-decisions'],
         JSON.stringify({ ...common, model: 'unknown' }))).code, 2);
@@ -61,7 +61,7 @@ test('Gemini init generates credential references, schema-valid profiles and nat
         assert.equal(result.code, 0, result.stderr);
         const config = JSON.parse(await readFile(join(cwd, folder, 'decision.config.json'), 'utf8'));
         assert.equal(config.apiKeyEnv, undefined);
-        assert.equal(config.model, 'gemini-decision-1');
+        assert.equal(config.model, undefined);
         assert.equal(valid(config), true, JSON.stringify(valid.errors));
         assert.equal(config.apiKey, undefined);
         assert.match(await readFile(join(cwd, folder, '.env.example'), 'utf8'), /^GEMINI_API_KEY=/);
@@ -72,7 +72,7 @@ test('Gemini init generates credential references, schema-valid profiles and nat
     await writeFile(join(cwd, '.env'), 'GEMINI_API_KEY=file-key\n');
     const loaded = await loadConfig({ cwd, envFile: '.env', env: { GEMINI_API_KEY: 'shell-key' },
         overrides: { provider: 'gemini-decisions' } });
-    assert.equal(loaded.config.model, 'gemini-decision-1');
+    assert.equal(loaded.config.model, undefined);
     assert.equal(loaded.env.GEMINI_API_KEY, 'shell-key');
     assert.equal(valid({ provider: 'gemini-decisions', apiKey: 'literal' }), false);
     const routed = await invoke(['init', 'routed', '--provider', 'gemini-decisions', '--route', 'auto'], undefined, { cwd });
@@ -113,8 +113,8 @@ test('Gemini CLI native/common execution, model listing, batches and safe refusa
         assert.equal(request.headers['x-goog-api-key'], 'fixture-secret');
         response.setHeader('content-type', 'application/json');
         if (request.method === 'GET') {
-            assert.equal(request.url, '/v1beta/models/gemini-decision-1');
-            response.end(JSON.stringify({ name: 'models/gemini-decision-1' }));
+            assert.match(request.url, /^\/v1beta\/models\/gemini-decision-[12]$/);
+            response.end(JSON.stringify({ name: 'models/' + request.url.split('/').at(-1) }));
             return;
         }
         assert.equal(request.url, '/v1beta/decisions');

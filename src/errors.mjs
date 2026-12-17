@@ -1,6 +1,6 @@
 /** Public errors never retain raw upstream bodies, headers or original exceptions. */
 export class DecisionError extends Error {
-  constructor(message, { code = 'DECISION_ERROR', status, requestId, gatewayLogId, attempts, refusedQuestions, usage, upstreamCode,
+  constructor(message, { code = 'DECISION_ERROR', status, requestId, gatewayLogId, attempts, acceptedQuestionTypes, refusedQuestions, usage, upstreamCode,
     source, upstreamErrorCode, upstreamErrorType, retryAfterMs, retryable, routing } = {}) {
     super(message);
     this.name = 'DecisionError';
@@ -10,6 +10,7 @@ export class DecisionError extends Error {
     if (requestId !== undefined) this.requestId = requestId;
     if (gatewayLogId !== undefined) this.gatewayLogId = gatewayLogId;
     if (attempts !== undefined) this.attempts = attempts;
+    if (acceptedQuestionTypes !== undefined) this.acceptedQuestionTypes = acceptedQuestionTypes;
     if (refusedQuestions !== undefined) this.refusedQuestions = refusedQuestions;
     if (usage !== undefined) this.usage = usage;
     if (upstreamCode !== undefined) this.upstreamCode = upstreamCode;
@@ -27,6 +28,7 @@ export class DecisionError extends Error {
       ...(this.requestId === undefined ? {} : { requestId: this.requestId }),
       ...(this.gatewayLogId === undefined ? {} : { gatewayLogId: this.gatewayLogId }),
       ...(this.attempts === undefined ? {} : { attempts: this.attempts }),
+      ...(this.acceptedQuestionTypes === undefined ? {} : { acceptedQuestionTypes: this.acceptedQuestionTypes }),
       ...(this.refusedQuestions === undefined ? {} : { refusedQuestions: this.refusedQuestions }),
       ...(this.usage === undefined ? {} : { usage: this.usage }),
       ...(this.upstreamCode === undefined ? {} : { upstreamCode: this.upstreamCode }),

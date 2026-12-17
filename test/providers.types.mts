@@ -69,3 +69,44 @@ async function nativeForecastTypes() {
     return { values, invalid, images };
 }
 void nativeForecastTypes;
+
+const flexible = createProvider({ type: 'cloudflare-decisions', allowModelFallback: false });
+const selectedGemini = createProvider({ model: 'gemini-decision-1' });
+const selectedCloudflare = createProvider({ model: 'clef-flash', accountId: 'test' });
+const selectedJev = createProvider({ model: 'jev-1.14.0' });
+createBridge({ model: 'luna' });
+createBridge({ provider: flexible, allowModelFallback: false });
+void [selectedGemini.listModels, selectedCloudflare.createDecision, selectedJev.createDecision];
+// @ts-expect-error A fallback cannot establish a provider.
+createProvider({ fallbackModel: 'clef' });
+// @ts-expect-error A bridge accepts only one construction source.
+createBridge({ model: 'clef', provider: flexible });
+
+async function mixedAnswers() {
+    const native = createProvider({ type: 'openrouter-decisions', protocol: 'v1' });
+    const { decision } = await native.createUnifiedDecision({ state: 'Invoice 42', model: 'vendor/model',
+        questions: { invoice: { type: 'predicate' }, total: { type: 'extract_number', criteria: { unit: 'USD' } },
+            status: { type: 'choice', criteria: { paid: null, unpaid: null } }, names: { type: 'multi_extract_text' } } });
+    const { invoice, total, status, names } = decision.answers;
+    if (invoice.type !== 'refusal') invoice.noul.toFixed();
+    if (total.type !== 'refusal') total.value?.toFixed();
+    if (status.type !== 'refusal') status.choice.toLowerCase();
+    if (names.type !== 'refusal') names.value?.map(name => name.trim());
+    // @ts-expect-error System One is a separate API.
+    createProvider({ type: 'openrouter-decisions', api: 'systemone', protocol: 'v1' });
+}
+void mixedAnswers;
+
+declare const unified: import('../src/index.mjs').OpenRouterUnifiedResult;
+const answer = unified.decision.answers['dynamic'];
+if (answer?.type === 'multi_extract_text') {
+    const labels: readonly string[] | null = answer.value;
+    void labels;
+}
+const service = createProvider({ type: 'openrouter-decisions', fallbackModel: 'vendor/pdf' });
+const assets = { pdf: { format: 'pdf', data_base64: 'JVBERi0=' } } as const;
+await service.createUnifiedDecision({ assets, questions: { amount: { type: 'extract_number' } } });
+// @ts-expect-error Asset-only requests cannot mix in judgments.
+await service.createUnifiedDecision({ assets, questions: { total: { type: 'extract_number' }, ok: { type: 'predicate' } } });
+// @ts-expect-error Values need state or assets.
+await service.createUnifiedDecision({ questions: { amount: { type: 'extract_number' } } });

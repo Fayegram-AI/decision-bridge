@@ -12,17 +12,17 @@ export function candidateDiagnostics(report) {
 export async function executionEligibility(ticket, state, signal) {
     const direct = ticket.requestedRoute === 'auto' ? undefined : ticket.requestedRoute;
     const snapshots = !direct && state.catalog ? ticket.snapshots ??= new Map() : undefined;
-    const report = await refreshEligibility(state, ticket.request, ticket.call, signal, { direct, snapshots });
+    const report = await refreshEligibility(state, ticket.request, ticket.call, signal, { direct, snapshots, admitted: ticket.recovery ?? ticket.report.admitted, lock: ticket.lock });
     ticket.diagnostics.candidates = candidateDiagnostics(report);
     return report;
 }
 
 /** Run inside the caller's work budget; inspection remains synchronous and offline. */
-export async function refreshEligibility(state, request, call, signal, { direct, snapshots } = {}) {
+export async function refreshEligibility(state, request, call, signal, { direct, snapshots, admitted, lock } = {}) {
     const { registry, policy, operation, cooldowns } = state;
     while (true) {
         if (signal.aborted) throw abortError();
-        const report = eligible(registry, policy, request, operation, call, cooldowns, { direct });
+        const report = eligible(registry, policy, request, operation, call, cooldowns, { direct, admitted, lock });
         const pending = [...report.verified, ...report.provisional].filter(id => !registry.get(id).isInitialized());
         if (!pending.length) {
             if (snapshots) {

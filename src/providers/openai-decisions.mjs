@@ -1,3 +1,4 @@
+import { executeModel, clientOptions, admitted } from '../client-selection.mjs';
 import { optionsObject, TRANSPORT_FIELDS } from '../options.mjs';
 import { requireCondition as check, withResponseMeta } from '../errors.mjs';
 import { freezeJson } from '../validation.mjs';
@@ -20,7 +21,7 @@ export class OpenAIDecisionsProvider {
 
     constructor(options = {}) {
         const { apiKey, model = OPENAI_DEFAULT_MODEL, baseURL = 'https://api.openai.com', maxRetries = 0, ...transportOptions } =
-            optionsObject(options, ['apiKey', 'model', 'baseURL', ...TRANSPORT_FIELDS], 'OpenAI Decisions options');
+            clientOptions(this, 'openai-decisions', options, ['apiKey', 'model', 'baseURL', ...TRANSPORT_FIELDS], 'OpenAI Decisions options');
         const endpoint = parseBaseURL(baseURL, { originOnly: true });
         const supplied = apiKey === undefined && endpoint.origin === 'https://api.openai.com'
             ? providerEnvironmentValue('OPENAI_API_KEY') : apiKey;
@@ -35,6 +36,7 @@ export class OpenAIDecisionsProvider {
     getCapabilities(model = this.defaultModel) { return builtInCapabilities(this.name, model); }
 
     validateRequest(request) {
+        request = admitted(this, request).request;
         preflightCommonDecision(request, { model: this.defaultModel, maxRequestBytes: this.#maxRequestBytes });
     }
 
@@ -46,12 +48,20 @@ export class OpenAIDecisionsProvider {
         return freezeJson({ decision, meta });
     }
 
-    async createDecision(input, options = {}) {
+    createDecision(input, options = {}) {
+        return executeModel(this, input, options, this.#createDecision);
+    }
+
+    async #createDecision(input, options) {
         const prepared = prepareDecision(input, { model: this.defaultModel, maxRequestBytes: this.#maxRequestBytes });
         return this.#perform(prepared, options);
     }
 
-    async evaluate(input, options = {}) {
+    evaluate(input, options = {}) {
+        return executeModel(this, input, options, this.#evaluate);
+    }
+
+    async #evaluate(input, options) {
         const prepared = prepareCommonDecision(input, { model: this.defaultModel, maxRequestBytes: this.#maxRequestBytes });
         const { decision, meta } = await this.#perform(prepared, options);
         return freezeJson(withResponseMeta(meta, () => decodeCommonDecision(decision, prepared.request, meta)));

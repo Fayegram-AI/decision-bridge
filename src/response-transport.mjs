@@ -4,6 +4,7 @@ import { deadline, withSignal } from './async.mjs';
 import { isPlatformInstance } from './runtime-types.mjs';
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504, 529]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_TIMEOUT_MS = 30000;
 export const DEFAULT_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -136,10 +137,11 @@ export class JsonResponseTransport {
     #secrets;
     #errorDecoder;
     #responseMetadata;
+    #rejectRedirects;
 
     constructor({ secrets = [], timeoutMs = DEFAULT_TIMEOUT_MS, maxRetries = 2,
         maxRequestBytes = 8 * 1024 * 1024, maxResponseBytes = DEFAULT_RESPONSE_BYTES,
-        errorDecoder, responseMetadata, requestByteCeiling = MAX_BYTES } = {}) {
+        errorDecoder, responseMetadata, requestByteCeiling = MAX_BYTES, rejectRedirects = false } = {}) {
         check(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647,
             'timeoutMs must be a positive 32-bit integer.', 'CONFIGURATION_ERROR');
         check(Number.isSafeInteger(maxRetries) && maxRetries >= 0 && maxRetries <= 10,
@@ -152,6 +154,7 @@ export class JsonResponseTransport {
         this.#secrets = [...secrets];
         this.#errorDecoder = errorDecoder;
         this.#responseMetadata = responseMetadata;
+        this.#rejectRedirects = rejectRedirects;
     }
 
     async request(body, dispatch, callOptions = {}) {
@@ -179,6 +182,11 @@ export class JsonResponseTransport {
                     } else throw error;
                 }
                 check(isPlatformInstance(response, Response, 'status'), 'Provider must return a Response.', 'INVALID_RESPONSE');
+                if (this.#rejectRedirects && (response.redirected ||
+                    response.type === 'opaqueredirect' || REDIRECT_STATUSES.has(response.status))) {
+                    response.body?.cancel().catch(() => {});
+                    throw new TypeError('Provider redirect refused.');
+                }
                 const extra = this.#responseMetadata?.(response) ?? {};
                 lastRequestId = sanitizeId(extra.requestId ?? response.headers.get('x-request-id') ??
                     response.headers.get('request-id'), this.#secrets);

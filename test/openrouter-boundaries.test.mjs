@@ -22,11 +22,11 @@ test('OpenRouter routes canonicalize request models and retain request-selected 
         let calls = 0;
         const model = hasDefault ? (extracting ? 'cloudflare/clairic' : 'google/gemini-decision-1') : 'vendor/future';
         const router = (extracting ? createExtractionRouter : createDecisionRouter)({ defaultRoute: 'p', routes: {
-            p: { config: { type: extracting ? 'openrouter-extraction' : 'openrouter-decisions',
-                ...(hasDefault ? { model } : {}), apiKey: 'fixture', fetchImpl: async (_url, init) => {
+            p: { ...(hasDefault ? { model } : {}), config: { type: extracting ? 'openrouter-extraction' : 'openrouter-decisions',
+                apiKey: 'fixture', fetchImpl: async (_url, init) => {
                     calls++;
                     assert.equal(JSON.parse(init.body).model, model);
-                    return Response.json({ model: 'served', answers: { q: extracting ? { type: 'text', value: 'Ada' }
+                    return Response.json({ model: 'served', answers: { q: extracting ? { type: 'extract_text', value: 'Ada' }
                         : { type: 'noul', noul: 0.5 } }, usage });
                 } } },
         } });
@@ -47,7 +47,7 @@ test('validated OpenRouter extraction requests remain reusable across common ope
     const bodies = [];
     const provider = extraction(async (_url, init) => {
         bodies.push(JSON.parse(init.body));
-        return Response.json({ model: 'served', answers: { q: { type: 'text', value: 'Ada' } }, usage });
+        return Response.json({ model: 'served', answers: { q: { type: 'extract_text', value: 'Ada' } }, usage });
     });
     for (const images of [undefined, [image]]) {
         const input = { model: ' vendor/model ', state: 'Ada', fields: { q: { type: 'text' } },
@@ -82,7 +82,7 @@ test('native OpenRouter rejects explicit invalid models before selecting a defau
                 calls++;
                 assert.equal(JSON.parse(init.body).model, 'vendor/default');
                 return Response.json({ model: 'served', usage,
-                    answers: { q: extracting ? { type: 'text', value: 'Ada' } : { type: 'noul', noul: 0.5 } } });
+                    answers: { q: extracting ? { type: 'extract_text', value: 'Ada' } : { type: 'noul', noul: 0.5 } } });
             },
         });
         const request = { state: 'Ada', ...(extracting ? { fields: { q: { type: 'text' } } } : { questions }) };
@@ -104,7 +104,7 @@ test('native OpenRouter identifier limits count Unicode characters in both proto
             fetchImpl: async (_url, init) => {
                 calls.push(JSON.parse(init.body));
                 return Response.json({ model: 'served', usage,
-                    answers: { q: extracting ? { type: 'text', value: 'Ada' } : { type: 'noul', noul: 0.5 } } });
+                    answers: { q: extracting ? { type: 'extract_text', value: 'Ada' } : { type: 'noul', noul: 0.5 } } });
             },
         });
         const request = { state: 'Evidence', ...(extracting ? { fields: { q: { type: 'text' } } } : { questions }) };
@@ -126,10 +126,10 @@ test('native OpenRouter identifier limits count Unicode characters in both proto
 for (const kind of ['decision', 'extraction']) test(`OpenRouter ${kind} recovery classifies rejections without retrying ambiguous failures`, async () => {
     const extracting = kind === 'extraction';
     const request = extracting ? { state: 'Ada', fields: { q: { type: 'text' } } } : { state: 'Evidence', questions };
-    const response = { model: 'served', answers: { q: extracting ? { type: 'text', value: 'Ada' } : { type: 'noul', noul: 0.5 } }, usage };
+    const response = { model: 'served', answers: { q: extracting ? { type: 'extract_text', value: 'Ada' } : { type: 'noul', noul: 0.5 } }, usage };
     for (const status of [429, 503, 400, 402, 500, 502]) {
         const calls = [];
-        const config = name => ({ type: extracting ? 'openrouter-extraction' : 'openrouter-decisions', model: 'vendor/model', apiKey: 'fixture',
+        const config = name => ({ type: extracting ? 'openrouter-extraction' : 'openrouter-decisions', apiKey: 'fixture',
             fetchImpl: async (_url, init) => {
                 if (init.method === 'GET') return Response.json({ data: [] });
                 calls.push(name); assert.equal(JSON.parse(init.body).provider.allow_fallbacks, false);
@@ -138,7 +138,7 @@ for (const kind of ['decision', 'extraction']) test(`OpenRouter ${kind} recovery
             } });
         const router = (extracting ? createExtractionRouter : createDecisionRouter)({ defaultRoute: 'auto', routes: {
             auto: { policy: 'deterministic', candidates: ['a', 'b'], priority: ['a'], failover: { routes: ['b'] } },
-            a: { config: config('a') }, b: { config: config('b') },
+            a: { model: 'vendor/model', config: config('a') }, b: { model: 'vendor/model', config: config('b') },
         } });
         const run = options => router[extracting ? 'extract' : 'evaluate'](request, options);
         if ([429, 503].includes(status)) {
@@ -155,7 +155,7 @@ for (const kind of ['decision', 'extraction']) test(`OpenRouter ${kind} recovery
 });
 
 test('OpenRouter saved extraction uses the same normalized model identity as dispatch', async () => {
-    const provider = extraction(async () => Response.json({ model: 'served', answers: { q: { type: 'text', value: 'Ada' } }, usage }));
+    const provider = extraction(async () => Response.json({ model: 'served', answers: { q: { type: 'extract_text', value: 'Ada' } }, usage }));
     const request = { model: ' vendor/model ', state: 'Ada', fields: { q: { type: 'text' } } };
     const result = await provider.extract(request);
     assert.deepEqual(provider.validateResult(result, request), result);
@@ -163,7 +163,7 @@ test('OpenRouter saved extraction uses the same normalized model identity as dis
 });
 
 test('OpenRouter forecast values and predictive members are validated on dispatch and saved replay', async () => {
-    let answer = { type: 'forecast', value: [1, 2], guess: [1, 2], mean: [1, 2],
+    let answer = { type: 'extract_forecast', value: [1, 2], guess: [1, 2], mean: [1, 2],
         steps: [{ value: 1, quantiles: [0, 1, 2], p_below: 0.1 }, { value: null }], provider_extension: { retained: true } };
     const provider = extraction(async () => Response.json({ model: 'served', answers: { q: answer }, usage }));
     const request = { state: 'Evidence', fields: { q: forecast } };
@@ -172,14 +172,14 @@ test('OpenRouter forecast values and predictive members are validated on dispatc
     for (const changes of [{ value: 'bad' }, { value: [false] }, { guess: [null] }, { mean: {} },
         { steps: [null] }, { steps: [{}] }, { steps: [{ value: true }] },
         { steps: [{ value: 1, quantiles: [false] }] }, { steps: [{ value: 1, p_above: 2 }] }]) {
-        answer = { ...result.extraction.answers.q, ...changes };
+        answer = { ...result.extraction.answers.q, type: 'extract_forecast', ...changes };
         await assert.rejects(provider.createExtraction(request), { code: 'INVALID_RESPONSE' });
-        assert.throws(() => provider.validateResult({ ...result, extraction: { ...result.extraction, answers: { q: answer } } }, request),
+        assert.throws(() => provider.validateResult({ ...result, extraction: { ...result.extraction, answers: { q: { ...answer, type: 'forecast' } } } }, request),
             { code: 'INVALID_RESPONSE' });
     }
-    answer = { type: 'forecast', value: null };
+    answer = { type: 'extract_forecast', value: null };
     assert.equal((await provider.createExtraction(request)).extraction.answers.q.value, null);
-    answer = { type: 'forecast', value: ['2026-11-04', '2026-11-05'] };
+    answer = { type: 'extract_forecast', value: ['2026-11-04', '2026-11-05'] };
     await provider.createExtraction({ ...request, fields: { q: { ...forecast, min: '2026-11-01', max: '2026-12-01' } } });
 });
 
@@ -213,7 +213,7 @@ test('OpenRouter validates reserved-name image assets in both native protocols',
     for (const extracting of [false, true]) {
         let calls = 0;
         const options = { model: 'cloudflare/clef', apiKey: 'fixture', fetchImpl: async () => {
-            calls++; return Response.json({ model: 'served', answers: { q: extracting ? { type: 'text', value: 'Ada' }
+            calls++; return Response.json({ model: 'served', answers: { q: extracting ? { type: 'extract_text', value: 'Ada' }
                 : { type: 'noul', noul: 0.5 } }, usage });
         } };
         const provider = extracting ? createExtractionProvider({ ...options, type: 'openrouter-extraction' })
@@ -245,4 +245,31 @@ test('native OpenRouter score legends validate their guidance values', async () 
         entry = valid;
         assert.deepEqual((await provider.createDecision(request)).decision.answers.q.legend[0], valid);
     }
+});
+
+test('native OpenRouter calls retain requested, outgoing and reported identities across normalization', async () => {
+    const model = ' vendor/new ';
+    const decisions = createProvider({ type: 'openrouter-decisions', apiKey: 'fixture', fetchImpl: respond });
+    function respond(_, init) {
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, 'vendor/new');
+        const answer = body.questions.q.type === 'extract_number' ? { type: 'extract_number', value: 42 } : { type: 'noul', noul: 0.5 };
+        return Response.json({ model: 'vendor/build', answers: { q: answer }, usage });
+    }
+    const input = { state: '42', fields: { q: { type: 'number' } }, model };
+    const provider = createExtractionProvider({ type: 'openrouter-extraction', apiKey: 'fixture', fetchImpl: respond });
+    const task = { state: '42', questions, model };
+    const extracted = await provider.extract(input);
+    for (const result of [extracted, await provider.createExtraction(input), await decisions.evaluate(task),
+        await decisions.createDecision(task), await decisions.createUnifiedDecision(task)]) {
+        assert.equal(result.meta.requestedModel, model);
+        assert.equal(result.meta.resolvedModel, 'vendor/new');
+        assert.equal(result.meta.reportedModel, 'vendor/build');
+    }
+    const saved = structuredClone(extracted);
+    assert.deepEqual(provider.validateResult(saved, input), saved);
+    saved.meta.requestedModel = 'vendor/new';
+    assert.deepEqual(provider.validateResult(saved, input), saved);
+    saved.meta.requestedModel = 'wrong';
+    assert.throws(() => provider.validateResult(saved, input), { code: 'INVALID_RESPONSE' });
 });

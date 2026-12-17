@@ -10,7 +10,8 @@ function indexModels(models, endpoint) {
     const index = new Map();
     for (const card of models) {
         const values = card.architecture?.input_modalities;
-        const usable = (card.endpoints === undefined || Array.isArray(card.endpoints) && card.endpoints.includes(endpoint)) &&
+        const paths = endpoint === 'decisions' ? ['/api/v1/decisions', '/api/alpha/decisions'] : ['/api/alpha/extractions', '/api/v1/decisions'];
+        const usable = (card.endpoints === undefined || Array.isArray(card.endpoints) && paths.some(path => card.endpoints.includes(path))) &&
             Array.isArray(values) && values.length > 0 && values.every(value => typeof value === 'string' && value.trim());
         const modalities = usable ? new Set(values) : undefined;
         const previous = index.get(card.id);
@@ -92,7 +93,7 @@ export function preferredCandidates(report, ids = report.verified) {
 export function openRouterCatalog(registry, policy, operation) {
     if (!policy || policy.openRouterCatalog === false) return undefined;
     const ttlMs = policy.openRouterCatalog?.ttlMs ?? DEFAULT_TTL_MS;
-    const endpoint = operation === 'decision' ? '/api/alpha/decisions' : '/api/alpha/extractions';
+    const endpoint = operation === 'decision' ? 'decisions' : 'extractions';
     const groups = [];
     const sources = new WeakMap();
 

@@ -21,19 +21,17 @@ Source and installed-consumer type checks use the same local compiler.
 | `npm run test:browser` | Build a consumer from the retained tarball and run it in Chromium, Firefox and WebKit |
 | `npm run verify` | Source checks, tests, type contracts, and package smoke check |
 
-`verify` is a convenience command for routine changes. It already runs `npm test`
-and `test:package`; running coverage and build immediately after it repeats
-those checks. CI and the release guide run `check`, `test:coverage`,
-`typecheck`, and `build` once each.
+Use `npm run verify` for routine changes. To measure coverage and keep the
+tarball, follow [Build and verify a package](RELEASING.md). The coverage and
+build commands include the functional tests and package checks respectively.
 
 These commands check software behavior and package integrity using synthetic model
 responses, temporary workspaces and loopback HTTP servers. They need no account keys
 and make no paid model calls. Evaluate model quality and performance separately with
 representative data. Coverage requirements are 90% of lines, 80% of branches and 85%
-of functions. CI runs on Linux, Windows and
-macOS with Node 22.16 and Node 24; check its results for the commit being released.
-The subprocess SIGINT test is skipped on Windows. When changing signal handling,
-also verify cancellation from a native Windows console.
+of functions. CI runs on Linux, Windows and macOS with Node 22.16 and Node 24.
+The subprocess test for SIGINT runs on Linux and macOS. When changing signal
+handling, also verify cancellation from a native Windows console.
 
 ## Real-browser package checks
 
@@ -51,8 +49,9 @@ To check an existing archive, use `npm run test:browser -- --tarball "path to/pa
 The command installs the selected archive offline into a temporary application,
 builds it with Vite, and serves synthetic responses on loopback. It prints
 the installed version, archive SHA-256, browser versions and scenario outcomes.
-Expect 27 passes covering page and worker routing, native fetch, iframe inputs,
-cancellation and invalid values. `test:package` exercises browser-safe imports under Node.
+The scenarios cover routing in the page and a worker, native fetch, iframe
+inputs, cancellation, shared OpenRouter catalog refresh, and invalid values.
+`test:package` exercises browser-safe imports under Node.
 The Ubuntu Node 24 CI job also runs the real browsers on pull requests and pushes to main.
 
 ## Suite ownership
@@ -187,18 +186,25 @@ variable:
 npm run smoke:live -- --decisions --env-file .env
 ```
 
-Cloudflare REST can use the ordinary smoke command with
-`--provider cloudflare-decisions --model clef`, `--model clef-flash`, or
-`--model clef-omni`, loading its
-account/token environment explicitly. These invocations each check one common
-request. Native, image, large-distribution, binding, and Gateway checks require
-separate bounded cases; test the latter two in the intended existing runtime and
-Gateway. REST busy rejection has a documented
-[service limitation](../guides/CLOUDFLARE_DECISIONS.md#capacity-rejection-and-ai-gateway).
-Test all three models and both access shapes when changing those paths. Include typed
-string/boolean identity, labelled scores, reported confidence/usage, and distinct
-request/Gateway IDs from concurrent calls. Enabling binding busy mode verifies
-option acceptance; it does not establish behavior under exhausted capacity.
+For Cloudflare REST, configure the account ID and API token in your environment
+file. After enabling live tests, run one request with the common API.
+
+```text
+npm run smoke:live -- --provider cloudflare-decisions --model clef-2 --env-file .env
+```
+
+For changes to shared Clef behavior, test each [supported Clef model](../guides/CLOUDFLARE_DECISIONS.md)
+over REST and through a Workers AI binding. Change `--model` to select another
+model for the REST check. Test the binding in a Worker and Gateway routing with
+an existing Gateway. Use separate requests for native calls, images and large
+distributions.
+
+Check that string and boolean choices retain their types, scores keep their
+labels and responses include the expected confidence and usage data. Check
+that concurrent calls have distinct request and Gateway IDs. Enabling binding
+busy mode checks option acceptance only. See the
+[limits on REST capacity rejection](../guides/CLOUDFLARE_DECISIONS.md#capacity-rejection-and-ai-gateway).
+
 Header/dimension preflight does not fully decode images, so live image fixtures
 must also contain valid encoded image data.
 Use valid, decodable WAV/MP3 and MP4/WebM media for hosted Omni tests. The synthetic

@@ -26,7 +26,7 @@ test('Gemini configured and supplied targets support document eligibility and lo
     assert((await evaluateRoutedBatch(router, [request, request])).every(row => row.ok));
     assert.equal(calls, 3);
     const supplied = createDecisionRouter({ routes: { google: { provider: new GeminiDecisionsProvider({ apiKey: 'fixture', fetchImpl: reply }) } } });
-    assert.equal((await supplied.evaluate(request, { route: 'google' })).model, 'gemini-decision-1');
+    assert.equal((await supplied.evaluate(request, { route: 'google' })).model, 'gemini-decision-2');
 });
 
 test('selector context exposes media metadata without PDF payloads or signed URLs', async () => {
@@ -64,5 +64,5 @@ test('Google admission errors fail over once and unsupported question media rema
     assert.equal(rejected, 1);
     const imageQuestion = { state: 'x', questions: { q: { type: 'noul', instructionParts: [{ type: 'image', dataUrl: 'data:image/png;base64,YQ==' }] } } };
     assert.equal(router.inspect(imageQuestion).outcome, 'impossible');
-    assert.throws(() => createDecisionRouter({ routes: { bad: { config: { ...config(reply), model: 'unsupported' } } } }), { code: 'UNSUPPORTED_CAPABILITY' });
+    assert.throws(() => createDecisionRouter({ routes: { bad: { config: { ...config(reply), model: 'unsupported' } } } }), { code: 'CONFIGURATION_ERROR' });
 });

@@ -4,8 +4,51 @@ The bridge's request contains `questions`, exactly one of `state`, ordered `inpu
 or `conversation`, and optionally `model`. Ordered input, conversation/tool history,
 remote images, cache controls and richer questions require provider capabilities.
 The provider translates it into that service's wire protocol and validates the
-response. Select a provider when constructing your SDK bridge.
+response. Choose a native model or provider when constructing an SDK bridge.
 See [model selectors and provider defaults](../../README.md#model-selectors).
+
+## Upgrade from 0.1.10
+
+- To keep the previous generation, pin `gemini-decision-1` or `clef`.
+  A saved model remains a binding, including one written by an older
+  initialization command. Without a pin, the new defaults are
+  `gemini-decision-2` and `clef-2`.
+- To vary the model per request, remove the provider or profile `model`.
+  For a standalone custom module, also check `options.model`. A batch can
+  then select a compatible model per row. If you pass `--model`, each
+  explicit request model must resolve to the same ID.
+- In routing configurations, move `config.model` or `config.options.model`
+  to `route.model` and remove the nested declaration. Resolve conflicting
+  values before loading the registry.
+- For native OpenRouter on the official origin, use `protocol: 'alpha'`
+  to retain the two alpha endpoints. Custom origins keep alpha by default.
+- If a profile previously depended on `DECISION_MODEL` to change a provider's
+  intrinsic default, set the model explicitly. Use `fallbackModel` for
+  integrations without an intrinsic default. See the
+  [selection order and permission settings](../reference/CONFIGURATION.md#model-selection).
+- If a custom provider delegated to a native model under its native ID,
+  give the custom provider its own ID and translate it inside the adapter.
+  See the [Jev delegation example](CUSTOM_DECISION.md#sdk-definition).
+
+## One provider with two models
+
+```javascript
+import { createBridge, createProvider, noul } from '@fayegram-ai/decision-bridge';
+
+const provider = createProvider({ type: 'gemini-decisions' });
+const bridge = createBridge({ provider });
+const request = { state: 'Tests passed', questions: { ok: noul('Did the tests pass?') } };
+for (const model of ['gemini-decision-1', 'gemini-decision-2']) {
+    const result = await bridge.evaluate({ ...request, model });
+    console.log(result.meta.requestedModel, result.meta.modelOrigin, result.answers.ok.noul);
+}
+```
+
+For an application that always uses Decision 2, `createBridge({ model: 'gemini-decision-2' })`
+infers Gemini and binds that selection. This shortcut uses the provider's
+environment credentials. To supply credentials or transport options directly,
+pass them to `createProvider({ model, apiKey, ...options })` and use the returned
+provider with `createBridge({ provider })`.
 
 ## Native and custom selection
 
@@ -78,7 +121,8 @@ example and provide that backend's credential in `.env`:
 | --- | --- | --- |
 | `jev` | `TYPESAFE_API_KEY` | Defaults to `jev-latest`; an explicit model overrides it |
 | `openai-decisions` | `OPENAI_API_KEY` | Defaults to `default`; also accepts `luna` and explicit `gpt-6-luna` |
-| `cloudflare-decisions` | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for REST | Defaults to `clef`; also supports `clef-flash` and `clef-omni` |
+| `cloudflare-decisions` | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for REST | Defaults to `clef-2`. Also supports `clef`, `clef-flash` and `clef-omni`. |
+| `gemini-decisions` | `GEMINI_API_KEY` | Defaults to `gemini-decision-2`. Also supports `gemini-decision-1`. |
 | `openrouter-decisions` | `OPENROUTER_API_KEY` | Explicit native model ID; see [OpenRouter request format](OPENROUTER_NATIVE.md#common-media-and-capability-profiles) |
 
 Custom generative presets use `createGenerativeProvider` instead. Their types are
@@ -89,6 +133,7 @@ using the following native alternatives:
 
 ```javascript
 createProvider({ type: 'jev', model: 'jev-latest' });
+createProvider({ type: 'gemini-decisions', model: 'gemini-decision-2' });
 createProvider({ type: 'openai-decisions', model: 'luna' });
 createProvider({ type: 'cloudflare-decisions', model: 'clef-flash' });
 createProvider({ type: 'openrouter-decisions', model: 'cloudflare/clef' });
@@ -97,10 +142,10 @@ createGenerativeProvider({ type: 'anthropic', model: process.env.DECISION_MODEL 
 ```
 
 Each line is an alternative configuration. Constructors validate credentials but
-make no inference calls. `evaluate()` sends the request. In the SDK, a request's
-`model` overrides the provider default; omit it when the provider should choose.
-The SDK does not automatically read `DECISION_*` settings: this example passes
-`process.env.DECISION_MODEL` explicitly. The SDK factory property is **`type`**;
+make no inference calls. `evaluate()` sends the request. Omit the request
+model to use the provider's binding or intrinsic default. The SDK reads
+the environment permission but never selects a model from `DECISION_MODEL`.
+The example passes that ID explicitly. The SDK factory property is **`type`** and
 a command-runner JSON profile uses **`provider`**.
 
 OpenAI's `default` selector chooses the provider default and `luna` chooses the
@@ -111,8 +156,7 @@ selection in `meta.requestedModel` and outgoing ID in `meta.resolvedModel`.
 
 For Jev, OpenRouter Decisions with `api: 'decisions'`, Gemini Decisions and
 the generative providers, list models with `await bridge.listModels()`.
-OpenRouter filters its catalog to the Decisions endpoint. Gemini reads metadata
-for its supported `gemini-decision-1` selector.
+OpenRouter filters its catalog to Decisions output. Gemini reads both model resources.
 OpenAI Decisions and Cloudflare Clef do not implement model discovery and return
 `UNSUPPORTED_OPERATION`. OpenRouter with `api: 'systemone'` returns the same
 error for listing. Supply a model ID for System One inference.
@@ -160,6 +204,7 @@ uppercase model placeholders with IDs available to your account/server:
 
 ```bash
 npm exec -- decision-bridge evaluate ./my-decisions/request.json --provider jev --model jev-latest --env-file .env
+npm exec -- decision-bridge evaluate ./my-decisions/request.json --model gemini-decision-2 --env-file .env
 npm exec -- decision-bridge evaluate ./my-decisions/request.json --provider openai-decisions --model default --env-file .env
 npm exec -- decision-bridge evaluate ./my-decisions/request.json --provider cloudflare-decisions --model clef-flash --env-file .env
 npm exec -- decision-bridge evaluate ./my-decisions/request.json --provider openrouter-decisions --model cloudflare/clef --env-file .env
@@ -198,10 +243,10 @@ Create `openrouter.config.json` in your application directory:
 npm exec -- decision-bridge evaluate ./my-decisions/request.json --config openrouter.config.json --env-file .env
 ```
 
-Command-runner model precedence is `--model` > `request.model` > resolved
-configuration > provider default. Omit `model` from reusable request files when
-profiles should choose it. Provider, preset, and module changes reset lower-precedence
-provider-specific settings; supply overrides for the new provider explicitly.
+Omit `model` from reusable request files when profiles should choose it.
+Request, profile and invocation models must agree when present. Intrinsic
+defaults precede user and environment fallbacks. Provider, preset and module
+changes discard incompatible connection settings.
 See [configuration](../reference/CONFIGURATION.md).
 
 ## Automatic selection among configured targets
@@ -210,9 +255,10 @@ Use the [routing API](ROUTING.md) to choose a target based on supported features
 rules and priorities, or a decision model. Register the providers and models you want to
 use, then enable the ones available to your application. `policy: 'deterministic'` makes
 the choice without a selector call. If only one target can handle the request, the
-router selects it locally. Auto mode is experimental. The routing request's
-`model` constrains eligible targets instead of replacing a provider default. CLI
-registries define named targets selected with `--route`; see
+router selects it locally. Auto mode is experimental. On an unbound route,
+the request's `model` takes precedence over the provider default. A route or
+client binding restricts selection to that model. Use `--route` to choose a
+named target in a CLI registry. See
 [routing configuration](ROUTING.md#cli-registry-configuration). Single-provider
 profiles and precedence remain as described above.
 

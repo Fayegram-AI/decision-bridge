@@ -12,7 +12,7 @@ import { documentMimeTypes, assertDocumentMime } from './document-media.mjs';
 export const LEGACY_CAPABILITIES = freezeJson({
     supported: true, orderedInput: false, images: false, typedChoices: false,
     labeledScores: false, safetyIdentifier: false,
-    maxImages: 0, maxChoiceOptions: 255, maxScoreLevels: 10,
+    maxImages: 0, maxQuestions: null, maxQuestionIdLength: null, maxChoiceOptions: 255, maxScoreLevels: 10,
     audio: false, videos: false, maxAudioClips: 0, maxVideos: 0,
     boxes: false,
     conversation: false, toolHistory: false, remoteImages: false, promptCaching: false,
@@ -20,7 +20,7 @@ export const LEGACY_CAPABILITIES = freezeJson({
     documents: false, remoteAudio: false, remoteVideos: false, remoteDocuments: false, maxDocuments: 0,
     documentMimeTypes: ['application/pdf'],
     questionContentTypes: [],
-    imageResolutions: [], videoResolutions: [], maxJsonNodes: DEFAULT_JSON_NODES,
+    imageResolutions: [], videoResolutions: [], documentResolutions: [], documentPageOptions: false, maxJsonNodes: DEFAULT_JSON_NODES,
 });
 
 const CLOUDFLARE_CAPABILITIES = freezeJson({
@@ -48,6 +48,9 @@ export function builtInCapabilities(type, model, options = {}) {
         const key = typeof model === 'string' ? model.trim().replace(/^@cf\/cloudflare\//, '') : '';
         const profile = Object.hasOwn(CLOUDFLARE_MODELS, key) ? CLOUDFLARE_MODELS[key] : undefined;
         return freezeJson({ ...LEGACY_CAPABILITIES, ...CLOUDFLARE_CAPABILITIES, supported: !!profile,
+            maxQuestions: profile?.maxQuestions ?? null, maxQuestionIdLength: profile?.maxQuestionIdLength ?? null,
+            maxImages: profile?.maxImages ?? null, maxChoiceOptions: profile?.maxChoiceOptions ?? null,
+            maxScoreLevels: profile?.maxScoreLevels ?? null,
             audio: profile?.omni ?? false, videos: profile?.omni ?? false,
             maxAudioClips: profile?.omni ? null : 0, maxVideos: profile?.omni ? null : 0 });
     }
@@ -77,7 +80,7 @@ export function providerCapabilities(provider, model) {
     documentMimeTypes(result.documentMimeTypes);
     result.maxJsonNodes = jsonNodeLimit(result.maxJsonNodes);
     for (const [key, allowed] of [['imageResolutions', ['low', 'medium', 'high', 'ultra_high']],
-        ['videoResolutions', ['low', 'medium', 'high']]]) {
+        ['documentResolutions', ['low', 'medium', 'high']], ['videoResolutions', ['low', 'medium', 'high']]]) {
         check(Array.isArray(result[key]) && result[key].every(value => allowed.includes(value)) &&
             new Set(result[key]).size === result[key].length,
         'Invalid media resolution capabilities.', 'CONFIGURATION_ERROR');
@@ -86,14 +89,14 @@ export function providerCapabilities(provider, model) {
         result.questionContent ? ['text', 'image', 'json'] : [];
     for (const key of ['supported', 'orderedInput', 'images', 'typedChoices', 'labeledScores', 'safetyIdentifier', 'audio', 'videos', 'boxes',
         'conversation', 'toolHistory', 'remoteImages', 'promptCaching', 'jsonInput', 'questionContent',
-        'documents', 'remoteAudio', 'remoteVideos', 'remoteDocuments']) {
+        'documents', 'documentPageOptions', 'remoteAudio', 'remoteVideos', 'remoteDocuments']) {
         check(typeof result[key] === 'boolean', 'Capability flags must be boolean.', 'CONFIGURATION_ERROR');
     }
     check(Array.isArray(result.questionContentTypes) && result.questionContentTypes.every(value =>
         ['text', 'image', 'json'].includes(value)) && new Set(result.questionContentTypes).size === result.questionContentTypes.length &&
         (result.questionContent || result.questionContentTypes.length === 0),
     'Invalid question content capabilities.', 'CONFIGURATION_ERROR');
-    for (const key of ['maxImages', 'maxChoiceOptions', 'maxScoreLevels', 'maxAudioClips', 'maxVideos', 'maxDocuments']) {
+    for (const key of ['maxImages', 'maxQuestions', 'maxQuestionIdLength', 'maxChoiceOptions', 'maxScoreLevels', 'maxAudioClips', 'maxVideos', 'maxDocuments']) {
         check(result[key] === null || (Number.isSafeInteger(result[key]) && result[key] >= 0),
             'Capability limits must be nonnegative integers or null.', 'CONFIGURATION_ERROR');
     }
@@ -112,11 +115,15 @@ export function assertCapabilities(request, capabilities) {
     requireFeature(capabilities.supported, 'this model');
     const historyParts = conversationParts(request);
     const questionParts = Object.values(request.questions).flatMap(q => q.instructionParts ?? []);
+    const ids = Object.keys(request.questions);
+    requireFeature(ids.length <= (capabilities.maxQuestions ?? Infinity), 'this question count');
+    requireFeature(ids.every(id => id.length <= (capabilities.maxQuestionIdLength ?? Infinity)), 'this question ID length');
     const parts = [...(request.input ?? []), ...historyParts, ...questionParts];
     for (const part of parts) if (Object.hasOwn(part, 'resolution')) {
-        const supported = part.type === 'image' ? capabilities.imageResolutions : capabilities.videoResolutions;
+        const supported = part.type === 'document' ? capabilities.documentResolutions : part.type === 'image' ? capabilities.imageResolutions : capabilities.videoResolutions;
         requireFeature(supported?.includes(part.resolution), 'this media resolution');
     }
+    if (parts.some(part => Object.hasOwn(part, 'pageOptions'))) requireFeature(capabilities.documentPageOptions, 'PDF page options');
     const images = parts.filter(part => ['image', 'input_image'].includes(part.type));
     if (images.length) requireFeature(capabilities.images, 'image input');
     requireFeature(capabilities.maxImages === null || images.length <= capabilities.maxImages, 'this image count');
@@ -162,6 +169,7 @@ export function assertCapabilities(request, capabilities) {
 }
 
 export function commonSchemaVersion(request) {
+    if (request.input?.some(part => part.type === 'document' && (part.resolution || part.pageOptions))) return 9;
     if (request.input?.some(part => Object.hasOwn(part, 'resolution'))) return 8;
     if (request.input?.some(part => part.type === 'document' || Object.hasOwn(part, 'mimeType') ||
         ['audio', 'video'].includes(part.type) && Object.hasOwn(part, 'url'))) return 7;

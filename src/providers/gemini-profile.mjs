@@ -1,7 +1,13 @@
 /** Documented Gemini Decisions selectors and media policy, independent of credentials. */
 import { requireCondition as check } from '../errors.mjs';
 
-export const GEMINI_MODEL = 'gemini-decision-1';
+const generations = Object.freeze({
+    'gemini-decision-1': Object.freeze({ minimum: 0.01, maximum: 0.99, spreadAware: false }),
+    'gemini-decision-2': Object.freeze({ minimum: 0, maximum: 1, spreadAware: true }),
+});
+export const GEMINI_MODELS = Object.freeze(Object.keys(generations));
+export const GEMINI_MODEL = 'gemini-decision-2';
+export const geminiGeneration = value => generations[geminiModel(value)];
 export const GEMINI_ORIGIN = 'https://generativelanguage.googleapis.com';
 export const GEMINI_KEY_ENV = 'GEMINI_API_KEY';
 // The serialized JSON budget includes base64 expansion and question overhead.
@@ -16,18 +22,27 @@ export const GEMINI_MIME_TYPES = Object.freeze({
     document: Object.freeze(['application/pdf']),
 });
 
+export const knownGemini = model => typeof model === 'string' && Object.hasOwn(generations, model.trim());
+
 export function geminiModel(value = GEMINI_MODEL) {
     check(typeof value === 'string' && value.trim(), 'Gemini model must be nonempty.');
-    check(value.trim() === GEMINI_MODEL, 'Unsupported Gemini Decisions model.', 'UNSUPPORTED_CAPABILITY');
+    check(knownGemini(value), 'Unsupported Gemini Decisions model.', 'UNSUPPORTED_CAPABILITY');
     return value.trim();
+}
+
+// Only responses can use the resource prefix. A future build label is opaque.
+export function reportedGeminiModel(value) {
+    const id = value.trim().replace(/^models\//, '');
+    return knownGemini(id) ? geminiModel(id) : undefined;
 }
 
 export function geminiCapabilities(model) {
     return {
-        supported: model === GEMINI_MODEL, orderedInput: true, images: true, remoteImages: true,
+        supported: knownGemini(model), orderedInput: true, images: true, remoteImages: true,
         audio: true, videos: true, documents: true, remoteAudio: true, remoteVideos: true, remoteDocuments: true,
         maxImages: null, maxAudioClips: null, maxVideos: null, maxDocuments: null,
         documentMimeTypes: GEMINI_MIME_TYPES.document,
+        documentResolutions: ['low', 'medium', 'high'], documentPageOptions: true,
         typedChoices: true, labeledScores: true, maxChoiceOptions: 255, maxScoreLevels: 255,
         jsonInput: true, questionContent: true, questionContentTypes: ['text', 'json'],
         imageResolutions: ['low', 'medium', 'high', 'ultra_high'], videoResolutions: ['low', 'medium', 'high'],

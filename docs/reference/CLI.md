@@ -21,20 +21,18 @@ it with `node bin/decision.mjs` from a source checkout. `decision` and
 `faye-decision` are equivalent aliases with the same commands and options.
 `--help` and `--version` do not access credentials or services.
 
-With a single-provider profile, decision commands default to Jev. Extraction commands
-default to `cloudflare-extraction` when no provider is selected. Flags override
-`DECISION_*` environment settings, then the named config file, then built-in defaults.
-The CLI resolves these settings before constructing a provider; SDK applications must
-select a provider when calling `createBridge`. Choose a supported native model from the
-[model selector inventory](../../README.md#model-selectors). Custom generative presets
-require an explicit model ID. Routing registries select configured
-targets through `defaultRoute` or `--route`; see
-[routing registries](#routing-registries).
+For standalone requests, the CLI can infer the native provider from a
+[recognized model](../../README.md#model-selectors). A profile's `model`,
+the request's `model` and `--model` must agree. Omit the profile model
+for per-request selection. With no provider or ID and fallback enabled,
+the CLI uses Jev or Cloudflare extraction. See [model selection](CONFIGURATION.md#model-selection)
+for the order of defaults and fallback sources. [Routing registries](#routing-registries)
+select configured targets through `defaultRoute` or `--route`.
 
 ## Commands
 
-`--provider openai-decisions` selects OpenAI Decisions; `--provider cloudflare-decisions`
-selects Clef. Add `--native`
+`--provider openai-decisions` selects OpenAI Decisions. The
+`cloudflare-decisions` provider defaults to `clef-2`. Add `--native`
 for native request/response structures on `init`, `evaluate`, `validate`, or
 `batch`; input mode is never inferred. Native calls require an explicit input file
 or `-`. See [OpenAI Decisions](../guides/OPENAI_DECISIONS.md) and
@@ -49,14 +47,15 @@ Successful common and native calls include `meta.requestedModel` and
 Cloudflare CLI execution uses REST. The Workers AI binding is an SDK transport;
 there is no CLI binding selector. Gateway settings route the selected REST request.
 
-`--provider openrouter-decisions` selects native OpenRouter Decisions and supports
-`--native` and model listing. In the `extraction` namespace, select
+`--provider openrouter-decisions` supports `--native`. The default
+`api: 'decisions'` supports model listing. With `api: 'systemone'`, `models`
+returns `UNSUPPORTED_OPERATION`. In the `extraction` namespace, select
 `--provider openrouter-extraction`; `--native` enables its asset-based request
-shape. Both OpenRouter providers require a model in the request or configuration.
+shape. Both OpenRouter providers need a selected upstream ID for inference.
 See the [OpenRouter guide](../guides/OPENROUTER_NATIVE.md#cli-and-routing).
 
 `--provider gemini-decisions` selects Gemini Decisions with default model
-`gemini-decision-1`. It supports common and `--native` evaluation, validation,
+`gemini-decision-2` and optional `gemini-decision-1`. It supports common and `--native` evaluation, validation,
 initialization and local batches, plus model metadata discovery. The default
 credential lookup accepts `DECISION_BRIDGE_GEMINI_API_KEY` and `GEMINI_API_KEY`,
 with the prefixed name taking precedence. See the
@@ -71,7 +70,7 @@ with the prefixed name taking precedence. See the
 | `schema [FILE\|-]` | Print the generative response schema for these questions; local only |
 | `models` | List the configured provider's models; may be paginated |
 | `batch FILE\|-` | Stream JSONL inputs and ordered JSONL result/error records |
-| `extraction run FILE\|-` | One native extraction; returns `{ extraction, meta }` |
+| `extraction run FILE\|-` | One extraction using common input or OpenRouter `--native` assets. Returns `{ extraction, meta }` |
 | `extraction validate FILE\|-` | Offline structural and client-budget validation |
 | `extraction inspect FILE\|- --config FILE` | Inspect configured extraction routes offline |
 | `extraction batch FILE\|-` | Ordered extraction JSONL results and per-row errors |
@@ -115,9 +114,10 @@ service call throws an error until you implement it. An existing `--provider-mod
 referenced without execution or overwrite. All profiles include a copied JSON Schema for
 editor validation. See [custom providers](../guides/CUSTOM_PROVIDERS.md).
 
-OpenAI initialization writes the selected model into configuration, using `default`
-when omitted. Its generated common and native requests omit `model`, allowing
-later configuration changes to control selection.
+Initialization preserves explicit model bindings and fallback policy in
+configuration. Provider defaults and environment model IDs stay out of the
+generated model fields. Generated requests inherit selection on each call.
+For mixed OpenRouter questions, initialize and run with `--native --unified`.
 
 ## Routing registries
 
@@ -138,9 +138,9 @@ decision-bridge batch requests.jsonl --config routes.json --no-routing-prompt
 The same commands work under `extraction`, where `run` aliases `evaluate`.
 Routed commands require a request filename or `-`; they do not use the bundled
 sample. `models`, `schema`, and `--native` are unavailable with a registry.
-Single-provider override flags are rejected, and legacy `DECISION_*` selection
-variables are ignored. Set provider/model/transport fields in each route's
-configuration. See [routing configuration](CONFIGURATION.md#routing-registries-version-2)
+Registries ignore provider and model environment selectors. Use `--model`
+to constrain the call. Set a fixed model on the route and put provider and
+transport options in `config`. See [routing configuration](CONFIGURATION.md#routing-registries-version-2)
 for the `schemaVersion: 2` file format.
 
 `inspect` and `validate` perform no inference, module imports, or prompts. The report
@@ -170,7 +170,11 @@ See the [routing guide](../guides/ROUTING.md) for policy and selector requiremen
 | `--native` | Native Decisions or OpenRouter Extractions input/output; init/evaluate/run/validate/batch as applicable |
 | `--jev-images`, `--no-jev-images` | Enable/disable experimental Jev images and boxes |
 | `--jev-long-context`, `--no-jev-long-context` | Enable/disable experimental Jev 262k context |
-| `--model SELECTOR` | Model selector or supported upstream ID; overrides input JSON model and configured default |
+| `--model SELECTOR` | Constrain the invocation or pin the generated profile |
+| `--fallback-model ID` | Standalone fallback after an intrinsic default |
+| `--allow-model-fallback`, `--no-model-fallback` | Choose one to override the saved permission for this invocation |
+| `--openrouter-protocol v1\|alpha` | Select the standalone native OpenRouter protocol |
+| `--unified` | Mixed native questions with `--native` on OpenRouter Decisions v1 |
 | `--base-url URL` | Custom endpoint; requires explicit credential selection |
 | `--api-key-env NAME` | Environment variable name, never the key itself |
 | `--account-id ID` | Cloudflare REST account ID |
@@ -193,10 +197,11 @@ See the [routing guide](../guides/ROUTING.md) for policy and selector requiremen
 | `--kind config\|command\|event` | Required by `live validate`; rejected by other commands |
 | `--help`, `-h`, `--version`, `-v` | Informational commands |
 
-Unknown or duplicate flags fail. Provider-inapplicable flags fail instead of being
-ignored. In single-provider mode, `--model` wins over request.model; otherwise
-request.model wins over the configured model. Routing uses request.model as a
-target constraint. See [configuration](CONFIGURATION.md) for full precedence.
+The CLI rejects unknown or duplicate flags. Use provider-specific flags with
+a compatible provider. When a request and `--model` both specify a model,
+they must agree under the provider's alias rules. A single-provider profile
+can also pin a model. In a registry, the selection limits which routes are
+eligible. See [model selection](CONFIGURATION.md#model-selection).
 
 ## JSON output contract
 
@@ -212,8 +217,16 @@ also include `meta.routing`; routed failures can include `error.routing`. With a
 single-provider profile, offline `validate` needs no credentials and does not import
 custom modules. Its JSON includes `validationScope: 'provider'` for known native/preset
 profiles or `'structure'` for a custom module. Structure validation cannot verify an
-unknown module's capabilities or protocol. `schema` is an offline generative-output
-tool; it does not add generative support to a native provider. Decision validation
+unknown module's capabilities or protocol.
+
+When standalone `validate` resolves a model, it reports `model`, `resolvedModel`
+and `modelOrigin`. For example, `decision-bridge validate request.json --model luna`
+reports `luna`, `gpt-6-luna` and `request` for a compatible request without a
+model. A module whose selection depends on loading the implementation can
+report `model: null`. See [model selection](CONFIGURATION.md#model-selection).
+
+`schema` builds an output schema for generative providers offline.
+Decision validation
 reports `operation: 'decision'` and `questionCount`; extraction reports
 `operation: 'extraction'` and `fieldCount`. Neither checks account access or guarantees
 that the service will accept the request. Native OpenRouter validation includes
@@ -268,16 +281,17 @@ then checks serialized requests against its configured ceiling (32 MiB by defaul
 An explicit larger client request budget raises the input reader budget through
 64 MiB, 160 MiB for Gemini Decisions, or 128,000,000 bytes for first-party
 Anthropic Messages. Configure these budgets with `maxRequestBytes` in the profile.
-Config:
-**1 MiB**. Environment file: **64 KiB**. Provider request and response default to
+Without an explicit provider, the reader allows up to 64 MiB by default
+before applying the selected provider's budget. Configuration files have a
+**1 MiB** limit and environment files a **64 KiB** limit. Most transports default to
 8 MiB each, configurable to at most 64 MiB, except for Gemini's 160 MiB and
 first-party Anthropic's 128,000,000-byte request ceilings. Cloudflare reads single JSON inputs
 and individual JSONL records within 64 MiB, then applies model-specific serialized
-request validation: Clef/Clef-flash default 13 MiB, configurable through 64 MiB; Omni default 36 MiB,
-configurable through 64 MiB. Clairic and Clairic Flash default to 8 MiB with a
-16 MiB serialized request ceiling and shared [image and PDF limits](../guides/EXTRACTION.md#images-binding-and-gateway).
-Explicit smaller ceilings remain in force. Request
-model overrides and mixed-model JSONL batches use each effective model's budget.
+request validation. Clef 2 defaults to 24 MiB, Clef and Clef-flash to 13 MiB
+and Omni to 36 MiB. These budgets are configurable up to 64 MiB. Clairic and
+Clairic Flash use a 16 MiB default and ceiling with shared
+[image and PDF limits](../guides/EXTRACTION.md#images-binding-and-gateway).
+A lower configured ceiling also applies to each JSONL row.
 The JSONL total is the larger of 64 MiB and the per-record input budget plus
 two delimiter bytes. These are client limits, not a promise
 that every remote model has an equivalent context window.

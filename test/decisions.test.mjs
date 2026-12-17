@@ -12,7 +12,7 @@ function fixture(mutate = () => {}, options = {}) {
     const provider = new OpenAIDecisionsProvider({ apiKey: 'fixture-key', ...options, fetchImpl: async (url, init) => {
         assert.equal(new URL(url).pathname, '/v1/decisions');
         assert.equal(init.headers.authorization, 'Bearer fixture-key');
-        assert.equal(init.redirect, 'error');
+        assert.equal(init.redirect, 'manual');
         const body = JSON.parse(init.body);
         requests.push(body);
         const data = decisionResponse(body);

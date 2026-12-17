@@ -24,12 +24,14 @@ each provider translates that format for its service.
 [OpenAI Decisions](docs/guides/OPENAI_DECISIONS.md) also supports ordered text/image/JSON
 input, question-specific content, typed string/boolean choices, labelled scores,
 conversation/tool history, remote images, prompt caching, and dedicated native access.
-[Cloudflare Clef, Clef-flash, and Clef-omni](docs/guides/CLOUDFLARE_DECISIONS.md)
-provide the shared bridge API and direct native access, embedded images, typed choices,
-labelled scores, REST, Workers AI bindings, and optional AI Gateway routing. Omni
-additionally supports embedded WAV/MP3 audio and MP4/WebM video, ordered images → audio
-→ videos → text. The shared API checks that the selected provider and model support your
-request before sending it. A provider refusal returns an error.
+[Cloudflare Decisions](docs/guides/CLOUDFLARE_DECISIONS.md) supports Clef 2,
+Clef, Clef-flash and Clef-omni through REST or a Workers AI binding, with optional
+AI Gateway routing. All four accept embedded images. Omni also accepts embedded
+WAV/MP3 audio and MP4/WebM video, ordered images → audio → videos → text.
+The shared API checks the provider's declared capabilities before dispatch.
+OpenRouter determines upstream model support when it receives the request.
+A refusal fails the common evaluation. Native [OpenRouter unified calls](docs/guides/OPENROUTER_NATIVE.md#unified-questions)
+can return refusals for individual questions.
 
 **Node.js 22.16+ or modern browsers (SDK) · ESM · zero runtime dependencies**
 
@@ -50,22 +52,26 @@ and in how closely their probabilities match observed outcomes.
 
 ## Model selectors
 
-Use these model selectors with the built-in decision providers:
+Choose a provider to use its default, or select a recognized native model by ID.
+With an unbound provider, each request can choose a different supported model.
+A model set on a provider, profile or route pins that selection. A conflicting
+request fails before dispatch. See [switching models](docs/guides/SWITCHING_MODELS.md)
+for fallback settings and migration from 0.1.10.
 
 | Decision provider | Model selectors | Provider default |
 | --- | --- | --- |
-| OpenRouter native (`openrouter-decisions`) | Explicit native model ID; [OpenRouter request format](docs/guides/OPENROUTER_NATIVE.md) | No default |
-| Gemini Decisions (`gemini-decisions`) | `gemini-decision-1` | `gemini-decision-1` |
-| Jev through TypeSafe (`jev`) | `jev-latest`, `jev-preview`, available pinned IDs such as `jev-1.14.0` | `jev-latest` |
+| OpenRouter native (`openrouter-decisions`) | [Upstream model ID](docs/guides/OPENROUTER_NATIVE.md) with an explicit provider | No default |
+| Gemini Decisions (`gemini-decisions`) | `gemini-decision-1`, `gemini-decision-2` | `gemini-decision-2` |
+| Jev through TypeSafe (`jev`) | `jev-latest`, `jev-preview`, available versioned IDs such as `jev-1.16.0` | `jev-latest` |
 | OpenAI Decisions (`openai-decisions`) | `default`, `luna`, `gpt-6-luna` | `default` |
-| Cloudflare (`cloudflare-decisions`) | `clef`, `@cf/cloudflare/clef` | `clef` |
+| Cloudflare (`cloudflare-decisions`) | `clef-2`, `@cf/cloudflare/clef-2` | `clef-2` |
+| Cloudflare (`cloudflare-decisions`) | `clef`, `@cf/cloudflare/clef` | — |
 | Cloudflare (`cloudflare-decisions`) | `clef-flash`, `@cf/cloudflare/clef-flash` | — |
 | Cloudflare (`cloudflare-decisions`) | `clef-omni`, `@cf/cloudflare/clef-omni` | — |
 
-`jev-latest` is Jev's stable 1.14 default alias. Jev also accepts `jev-preview` and explicit model IDs available through your TypeSafe account;
-use `bridge.listModels()` or the CLI `models` command to inspect that catalog.
-The bridge does not maintain a static list of Jev versions. Pin an available model ID
-when you need a reproducible selection, and check inference access with your account.
+`jev-latest` follows TypeSafe's stable alias. For a specific generation, pin an available version such as `jev-1.16.0`.
+Use `bridge.listModels()` or the CLI `models` command to inspect your account catalog.
+Check inference access separately.
 For OpenAI Decisions, `default` selects the provider default and `luna` selects
 the supported Luna-family model. Decision Bridge resolves selectors to supported
 upstream model IDs before calling the service. Mappings are fixed by the installed
@@ -73,7 +79,7 @@ Decision Bridge release. Explicit supported model IDs can also be selected; see
 the [OpenAI model selection guide](docs/guides/OPENAI_DECISIONS.md#model-selection)
 for details. Results retain the selected value in `meta.requestedModel`,
 the outgoing ID in `meta.resolvedModel`, and the service-reported model in `model`.
-The Cloudflare decision provider accepts the three decision models above, in short or full form.
+Cloudflare accepts all four decision models above in short or full form.
 Model discovery is unsupported for OpenAI Decisions, Cloudflare Clef, and
 OpenRouter with `api: 'systemone'`.
 
@@ -81,10 +87,13 @@ Additional decision protocols use [custom decision providers](docs/guides/CUSTOM
 General-purpose models use the separate [custom generative](docs/guides/CUSTOM_GENERATIVE.md)
 entry point, with `openai-compatible`, `openrouter`, or `anthropic` presets, or
 an explicit provider module. Those presets require a model ID supported by your
-configured service and have no default model or fixed model catalog.
+configured service and have no intrinsic default or fixed model catalog.
+Supply the ID on the request, bind it on the preset or configure a
+[model fallback](docs/reference/CONFIGURATION.md#model-selection).
 
 Cloudflare Clairic and Clairic Flash use the dedicated [extraction API](docs/guides/EXTRACTION.md).
-Select `clairic` (default) or `clairic-flash` by short name or full Workers AI ID.
+Use `clairic` (default) or `clairic-flash`. Their full aliases are
+`@cf/cloudflare/clairic` and `@cf/cloudflare/clairic-flash`.
 The API accepts text, embedded images and PDFs, and returns
 typed values, estimates and forecasts through REST or Workers bindings.
 [OpenRouter native Extractions](docs/guides/OPENROUTER_NATIVE.md#extractions) uses
@@ -109,18 +118,18 @@ All native providers support shared state and the common `choice`, `noul`, and
 
 | Provider | Additional supported features | Guide |
 | --- | --- | --- |
-| Gemini Decisions | Native/common text, images, audio, video and PDFs, image/video resolution controls, remote media, typed choices and labelled scores | [Gemini Decisions](docs/guides/GEMINI_DECISIONS.md) |
+| Gemini Decisions | Native/common text, images, audio, video and PDFs, image/video resolution and PDF page controls, remote media, typed choices and labelled scores | [Gemini Decisions](docs/guides/GEMINI_DECISIONS.md) |
 | Jev | Native decisions, opt-in images, boxes, and long context through TypeSafe | [Jev guide](docs/guides/JEV.md) |
 | OpenAI Decisions | Ordered text/image/JSON input, question content, conversation/tool history, remote images, prompt caching, typed choices, labelled scores, safety identifiers, native access | [OpenAI Decisions](docs/guides/OPENAI_DECISIONS.md) |
-| Cloudflare Clef / Clef-flash | Embedded images before text, typed choices, labelled scores, native access, Workers AI binding, optional Gateway | [Cloudflare decisions](docs/guides/CLOUDFLARE_DECISIONS.md) |
+| Cloudflare Clef 2 / Clef / Clef-flash | Embedded images before text, typed choices, labelled scores, native access, Workers AI binding, optional Gateway | [Cloudflare decisions](docs/guides/CLOUDFLARE_DECISIONS.md) |
 | Cloudflare Clef-omni | The same decision and transport features, plus embedded audio/video | [Omni media and limits](docs/guides/CLOUDFLARE_DECISIONS.md#omni-audio-and-video) |
-| OpenRouter native | Decisions with explicit model IDs, ordered media, native access, discovery, and upstream routing preferences | [OpenRouter native](docs/guides/OPENROUTER_NATIVE.md) |
+| OpenRouter native | Decisions v1, unified questions, ordered media, catalog discovery and upstream routing preferences | [OpenRouter native](docs/guides/OPENROUTER_NATIVE.md) |
 | Custom decision service | Explicit decision provider contract | [Custom decision providers](docs/guides/CUSTOM_DECISION.md) |
 | Custom generative presets / modules | General-purpose output mapped into decisions; explicit opt-in | [Custom generative providers](docs/guides/CUSTOM_GENERATIVE.md) |
 
 For Cloudflare REST, provide an account ID and API token. Workers binding and Gateway
 are optional paths with their own configured resources. Enabled `rejectIfBusy` currently
-requires the binding path for all three Clef models. Enabling it for REST fails local
+requires the binding path for all four Clef models. Enabling it for REST fails local
 preflight with `UNSUPPORTED_CAPABILITY`; see the
 [service compatibility note](docs/guides/CLOUDFLARE_DECISIONS.md#capacity-rejection-and-ai-gateway).
 Use [provider capabilities](docs/reference/PROVIDERS.md#common-request-capabilities) and
@@ -239,7 +248,7 @@ const bridge = createBridge({ provider });
 The `custom/generative` entry point also exports the other presets. For OpenRouter, use `new OpenRouterProvider({ model: 'your-provider/your-model' })`
 with `OPENROUTER_API_KEY`. For Anthropic, use
 `new AnthropicProvider({ model: 'your-account-model-id' })` with
-`ANTHROPIC_API_KEY`. Each preset requires an explicit model ID available to your account.
+`ANTHROPIC_API_KEY`. Choose a model available to your account.
 Anthropic offers `tool` and `json_schema` output with explicit API-version
 selection and model-aware output defaults. The model must support an explicit mode; see
 [Anthropic output settings](docs/guides/CUSTOM_GENERATIVE.md#anthropic).
@@ -272,7 +281,7 @@ npm exec -- decision-bridge evaluate ./my-decisions/request.json --config ./my-d
 
 The runner uses explicit environment/configuration paths. See the
 [command reference](docs/reference/CLI.md) for flags, streams, and exit codes.
-Its built-in provider default is Jev; SDK construction requires explicit selection.
+Without a selected provider or model, the CLI defaults to Jev when fallback is enabled.
 
 ## What this repository produces
 
@@ -341,10 +350,10 @@ lives under `docs/development/`. See the [repository layout](docs/development/RE
 for the source and package contents.
 
 From a source checkout, run `npm run verify` for code, type and package checks.
-The [testing guide](docs/development/TESTING.md) covers coverage requirements and
-optional provider integration checks. Follow the
-[release guide](docs/development/RELEASING.md) to verify and publish a package.
-User-visible changes are recorded in the [changelog](CHANGELOG.md).
+The [testing guide](docs/development/TESTING.md) explains coverage requirements
+and optional provider integration checks. To check the installed SDK and CLI,
+follow [Build and verify a package](docs/development/RELEASING.md).
+See the [changelog](CHANGELOG.md) for changes by version.
 
 ## License
 

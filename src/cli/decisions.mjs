@@ -3,7 +3,6 @@ import { encodeCommonDecision } from '../providers/decisions-codec.mjs';
 import { preflightCloudflareDecision, preflightCommonCloudflareDecision } from '../providers/cloudflare-preflight.mjs';
 import { encodeCloudflareDecision } from '../providers/cloudflare-codec.mjs';
 import { CLOUDFLARE_MAX_REQUEST_LIMIT } from '../providers/cloudflare-profile.mjs';
-import { resolveOpenAIModel } from '../providers/openai-profile.mjs';
 import { preflightCommonJevDecision, preflightJevDecision, encodeJevDecision } from '../providers/jev-preflight.mjs';
 import { JEV_REQUEST_LIMIT } from '../providers/jev-profile.mjs';
 import { prepareOpenRouterDecision, prepareCommonOpenRouterDecision } from '../providers/openrouter-decisions.mjs';
@@ -32,7 +31,6 @@ export function decisionProfile(provider, api) {
     };
     if (provider === 'openai-decisions') return {
         common: preflightCommonDecision, native: preflightDecision, encode: encodeCommonDecision,
-        resolveModel: resolveOpenAIModel,
         options: config => ({ model: config.model, maxRequestBytes: config.maxRequestBytes }),
     };
     if (provider === 'cloudflare-decisions') return {

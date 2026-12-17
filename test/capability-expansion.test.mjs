@@ -79,7 +79,7 @@ test('service question/image/choice counts are forwarded within client budgets',
     await provider.createDecision({ input: '', questions: [{ type: 'choice', instructions: '',
         choices: Array.from({ length: 256 }, (_, i) => ({ value: String(i) })) }] });
     assert.equal(requests.length, 2);
-    const cf = cloudflareFixture();
+    const cf = cloudflareFixture({ model: 'clef' });
     await cf.bridge.evaluate({ state: '', questions: Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['q' + i, noul('True?')])) });
     await cf.provider.createDecision({ state: '', questions: { q: noul('True?') }, images: Array(5).fill(image) });
     assert.equal(cf.requests.length, 2);

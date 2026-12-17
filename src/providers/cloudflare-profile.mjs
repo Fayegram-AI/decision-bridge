@@ -9,16 +9,32 @@ export const CLOUDFLARE_RESULT_OPTIONS = Object.freeze({ native: true, probabili
 
 /** Client byte budgets are distinct from the hosted token context and decoded-media limits. */
 export const CLOUDFLARE_MODELS = freezeJson({
+    'clef-2': { requestBytes: 24 * 1024 * 1024, maxRequestBytes: CLOUDFLARE_MAX_REQUEST_LIMIT, omni: false,
+        maxQuestions: 64, maxQuestionIdLength: 100, maxChoiceOptions: 255, maxScoreLevels: 10,
+        maxImages: 32, maxImageBytes: 16 * 1024 * 1024 },
     clef: { requestBytes: CLOUDFLARE_REQUEST_LIMIT, maxRequestBytes: CLOUDFLARE_REQUEST_LIMIT, omni: false },
     'clef-flash': { requestBytes: CLOUDFLARE_REQUEST_LIMIT, maxRequestBytes: CLOUDFLARE_REQUEST_LIMIT, omni: false },
     'clef-omni': { requestBytes: CLOUDFLARE_OMNI_REQUEST_LIMIT, maxRequestBytes: CLOUDFLARE_MAX_REQUEST_LIMIT, omni: true },
 });
 
+export const CLOUDFLARE_EXTRACTION_MODELS = Object.freeze(['clairic', 'clairic-flash']);
+
+const shortId = value => value.replace(/^@cf\/cloudflare\//, '');
+export const knownCloudflare = id => typeof id === 'string' && Object.hasOwn(CLOUDFLARE_MODELS, shortId(id.trim()));
+export const knownExtraction = id => typeof id === 'string' && CLOUDFLARE_EXTRACTION_MODELS.includes(shortId(id));
+
+export function extractionModel(value = 'clairic') {
+    const model = knownExtraction(value) ? shortId(value) : undefined;
+    check(model !== undefined, 'Unsupported extraction model.', 'UNSUPPORTED_CAPABILITY');
+    return model;
+}
+
 /** Endpoint ids and the required model-input selector are normalized together. */
-export function cloudflareModel(value = 'clef') {
-    check(typeof value === 'string', 'Cloudflare model must be clef, clef-flash, or clef-omni.', 'UNSUPPORTED_CAPABILITY');
-    const model = value.trim().replace(/^@cf\/cloudflare\//, '');
-    check(Object.hasOwn(CLOUDFLARE_MODELS, model), 'Cloudflare model must be clef, clef-flash, or clef-omni.', 'UNSUPPORTED_CAPABILITY');
+export const CLOUDFLARE_DEFAULT_MODEL = 'clef-2';
+export function cloudflareModel(value = CLOUDFLARE_DEFAULT_MODEL) {
+    check(typeof value === 'string', 'Cloudflare model must be clef-2, clef, clef-flash, or clef-omni.', 'UNSUPPORTED_CAPABILITY');
+    const model = shortId(value.trim());
+    check(Object.hasOwn(CLOUDFLARE_MODELS, model), 'Cloudflare model must be clef-2, clef, clef-flash, or clef-omni.', 'UNSUPPORTED_CAPABILITY');
     return model;
 }
 
@@ -95,4 +111,13 @@ export function cloudflareGatewayHeaders(gateway) {
         if (gateway.retries[key] !== undefined) headers['cf-aig-' + suffix] = String(gateway.retries[key]);
     }
     return headers;
+}
+
+// Opaque build labels are evidence, while a different recognized selector contradicts the request.
+export function verifyCloudflareModel(requested, reported) {
+    if (typeof reported !== 'string') return;
+    const id = reported.trim().replace(/^@cf\/cloudflare\//, '');
+    if (Object.hasOwn(CLOUDFLARE_MODELS, id) || CLOUDFLARE_EXTRACTION_MODELS.includes(id)) {
+        check(requested === id, 'Cloudflare reported a different model.', 'INVALID_RESPONSE');
+    }
 }

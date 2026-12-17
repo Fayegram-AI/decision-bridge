@@ -22,11 +22,11 @@ function assertNoConfidence(result) {
 
 test('OpenAI wire body, schema, model override and native normalization', async () => {
   let captured;
-  const provider = new OpenAICompatibleProvider({ apiKey: 'fixture-key', model: 'default',
+  const provider = new OpenAICompatibleProvider({ apiKey: 'fixture-key',
     fetchImpl: async (url, init) => {
       assert.equal(url, 'https://api.openai.com/v1/chat/completions');
       assert.equal(init.headers.authorization, 'Bearer fixture-key');
-      assert.equal(init.redirect, 'error');
+      assert.equal(init.redirect, 'manual');
       captured = JSON.parse(init.body);
       return jsonResponse(chat());
     } });

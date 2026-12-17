@@ -3,7 +3,7 @@
     "schemaVersion": 1,
     "provider": "custom-decision",
     "module": "../custom/decision-provider.mjs",
-    "model": "jev-latest",
+    "model": "project/jev-latest",
     "apiKeyEnv": "TYPESAFE_API_KEY",
     "timeoutMs": 30000
 }

@@ -1,3 +1,4 @@
+import { pageOptions } from '../document-options.mjs';
 /** Common/native projection retains caller values separately from safe wire identifiers. */
 import { requireCondition as check } from '../errors.mjs';
 import { freezeJson, validateRequest, validateResult } from '../validation.mjs';
@@ -22,6 +23,7 @@ function content(part) {
         type: part.type, mime_type: mime,
         ...(remote ? { uri: part.url } : { data: embedded.payload }),
         ...(['low', 'high'].includes(part.detail) ? { resolution: part.detail } : {}),
+        ...(own(part, 'pageOptions') ? { processing: { page_options: pageOptions(part.pageOptions) } } : {}),
         ...(own(part, 'resolution') ? { resolution: part.resolution } : {}),
     };
 }
@@ -74,10 +76,10 @@ export function decodeCommonGeminiDecision(decision, prepared, meta) {
             legend: Object.fromEntries((question.levels ?? question.criteria).map((level, index) => [String(index), level])) }];
     }));
     return freezeJson(validateResult({
-        model: prepared.request.model, answers,
+        model: prepared.native.model, answers,
         usage: { input_tokens: decision.usage.total_input_tokens, output_tokens: decision.usage.total_output_tokens },
         meta: { ...meta, provider: 'gemini-decisions', probabilitySource: 'native', confidenceSource: 'native', modelSource: 'requested',
-            geminiDecisions: { usage: decision.usage, answers: Object.fromEntries(details),
+            geminiDecisions: { ...(decision.model === undefined ? {} : { reportedModel: decision.model }), usage: decision.usage, answers: Object.fromEntries(details),
                 ...(decision.prompt_feedback === undefined ? {} : { promptFeedback: decision.prompt_feedback }) } },
     }, prepared.request.questions, { native: true, maxJsonNodes: GEMINI_JSON_NODES }));
 }

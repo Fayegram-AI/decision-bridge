@@ -92,7 +92,7 @@ test('explicit Jev provider posts the native request and preserves model answers
   assert.equal(seen.url, 'https://api.typesafe.ai/v1/systemone');
   assert.equal(seen.init.method, 'POST');
   assert.equal(seen.init.headers.authorization, 'Bearer test-only-not-a-real-key');
-  assert.equal(seen.init.redirect, 'error');
+  assert.equal(seen.init.redirect, 'manual');
   assert.deepEqual(JSON.parse(seen.init.body), { ...request, model: 'jev-latest' });
   assert.deepEqual(result.answers, response.answers);
   assert.deepEqual(result.usage, response.usage);
@@ -105,14 +105,16 @@ test('explicit Jev provider posts the native request and preserves model answers
   assert(Object.isFrozen(result.answers.route.probabilities));
 });
 
-test('explicit model override is sent without being replaced by the default', async () => {
+test('an unrestricted provider accepts a per-request selection', async () => {
   let model;
-  const client = createBridge({ jev: { apiKey: 'test', model: 'default-version', fetchImpl: async (_, init) => {
+  const client = createBridge({ jev: { apiKey: 'test', fetchImpl: async (_, init) => {
     model = JSON.parse(init.body).model; return jsonResponse();
   } } });
   const result = await client.evaluate({ ...request, model: 'pinned-version' });
   assert.equal(model, 'pinned-version');
   assert.equal(result.meta.requestedModel, 'pinned-version');
+  const bound = createBridge({ jev: { apiKey: 'test', model: 'default-version', fetchImpl: async () => assert.fail() } });
+  await assert.rejects(bound.evaluate({ ...request, model: 'pinned-version' }), { code: 'VALIDATION_ERROR' });
 });
 
 test('extensions run in order and do not mutate caller state', async () => {

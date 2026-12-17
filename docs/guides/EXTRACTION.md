@@ -40,8 +40,8 @@ See [credential lookup](../reference/CONFIGURATION.md#recognized-environment-var
 | Clairic (default) | `clairic` | `@cf/cloudflare/clairic` |
 | Clairic Flash | `clairic-flash` | `@cf/cloudflare/clairic-flash` |
 
-A request's `model` overrides the provider default. For configured routes, an
-explicit model must match the route's model after alias resolution.
+Use an unbound provider to choose a model per request. An explicit model must
+match the provider and route bindings after alias resolution.
 `meta.requestedModel` retains an explicit request selector, `meta.resolvedModel`
 uses its short name, and `extraction.model` reports the value returned by Workers AI.
 
@@ -110,8 +110,9 @@ Provide at least one evidence source using text `state`, embedded `images` or
 embedded PDF `documents`. Images accept PNG/JPEG/WebP data URLs or
 `{ content_type, base64, rotation? }` objects. Specify clockwise rotation as
 0, 90, 180 or 270 degrees. Omit it for automatic orientation. Images and PDFs
-share a limit of four attachments, 4 MiB decoded per attachment and 8 MiB
-decoded in total. Workers AI counts each rendered PDF page toward the four-image limit.
+are limited to 4 MiB of decoded data each. Workers AI allows 32 images and
+rendered PDF pages combined. Local validation counts each attachment at least
+once. The final page count depends on rendering at the service.
 
 ```javascript
 const provider = new CloudflareExtractionProvider({
@@ -155,9 +156,9 @@ Workers AI renders the PDFs and checks readability, encryption and the combined 
 structure and configured size limits. Passing local validation does not guarantee that
 the service will accept a request.
 
-Request and response budgets default to 8 MiB each. All serialized Clairic requests
-have a 16 MiB ceiling, including binding request options. Lower client limits
-apply. The response budget can be raised to 64 MiB. `extract(request, { signal })`
+Clairic defaults to a 16 MiB serialized request limit, including binding
+options. You can lower this limit. Responses default to 8 MiB and can use up
+to 64 MiB. `extract(request, { signal })`
 accepts an `AbortSignal`. Set `timeoutMs` on the provider constructor to bound
 validation, dispatch and response handling; extraction call options accept only
 `signal` and have no per-call timeout override.
@@ -180,12 +181,13 @@ decision extraction run request.json --env-file .env
 decision extraction batch requests.jsonl --concurrency 4 --env-file .env
 ```
 
-The namespace defaults to `cloudflare-extraction`. Select `openrouter-extraction`
-explicitly for OpenRouter; other provider kinds are rejected. Configure the Cloudflare account, credential, Gateway,
+With no provider or model and [fallback enabled](../reference/CONFIGURATION.md#model-selection),
+the CLI selects `cloudflare-extraction`. Select `openrouter-extraction` explicitly
+for OpenRouter. Configure the Cloudflare account, credential, Gateway,
 timeout and retry settings in a
 [single-provider profile](../reference/CONFIGURATION.md#single-provider-profiles-version-1).
-Set `model` in the profile to select a default. The Cloudflare sample generated
-by `extraction init` inherits that default. Inference options belong in
+Set `model` in the profile to pin a selection. Generated requests omit the model.
+Inference options belong in
 request JSON. Validation is offline and reports `fieldCount`.
 Streaming JSONL batches can complete valid rows before a later row fails.
 
@@ -213,7 +215,12 @@ inference-option support depends on the selected provider.
 `provider.validate(request)` performs offline preflight and returns an immutable
 common request with a resolved model. The returned request can be validated again
 or passed to `extract`, `extractBatch` and extraction routing with its embedded
-attachments intact. For `validateResult(result, request)`, use the input you
+attachments intact. If you pass the validated object to another client, an
+explicit request model still applies. An inherited model belongs to the
+original client, so the receiving client resolves its own selection.
+Copying the resolved `model` into a new request makes it explicit.
+
+For `validateResult(result, request)`, use the input you
 passed to `extract`, including the model selector if you supplied one. The
 validator checks the saved envelope against that input without inference. For
 Cloudflare, current dispatch byte and attachment limits apply only to new requests.

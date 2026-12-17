@@ -8,23 +8,36 @@ decisions, use a [custom generative provider](CUSTOM_GENERATIVE.md).
 ## SDK definition
 
 ```javascript
-import { createBridge, JevProvider } from '@fayegram-ai/decision-bridge';
+import { createBridge, JevProvider, noul } from '@fayegram-ai/decision-bridge';
 import { defineDecisionProvider } from '@fayegram-ai/decision-bridge/custom/decision';
 
-const backend = new JevProvider(); // TYPESAFE_API_KEY; native delegation example.
+const backend = new JevProvider({ model: 'jev-latest' }); // Reads TYPESAFE_API_KEY.
+const projectModel = 'project/jev-latest';
 const provider = defineDecisionProvider({
     name: 'my-decision-service',
-    defaultModel: backend.defaultModel,
+    defaultModel: projectModel,
     probabilitySource: backend.probabilitySource,
-    evaluate: (request, options) => backend.evaluate(request, options),
-    getCapabilities: model => backend.getCapabilities(model),
+    getCapabilities: model => model === projectModel
+        ? backend.getCapabilities()
+        : { supported: false },
+    evaluate: (request, options) =>
+        backend.evaluate({ ...request, model: backend.defaultModel }, options),
 });
 const bridge = createBridge({ provider });
-console.log(bridge.providerKind); // decision
+const request = bridge.validate({
+    state: 'Build passed',
+    questions: { passed: noul('Did the build pass?') },
+});
+console.log(request.model); // project/jev-latest
 ```
 
-The example delegates to Jev. For a new service, replace that call with code to encode
-the request, send it, and convert the response to the shared format. The helper
+Use an application-owned ID for a custom provider. The bridge reserves native
+selectors such as `jev-latest` for their built-in providers. Here, `validate()`
+checks the project ID offline. Calling `bridge.evaluate(request)` maps that ID
+to Jev's selector and sends the request.
+
+For a new service, replace the delegation with code to encode the request, send
+it, and convert the response to the shared format. The helper
 validates and freezes the provider definition, sets `kind: 'decision'`, and preserves
 the callbacks' `this` value. You implement the service protocol and declare its
 capabilities; omitting them selects the original shared-state format.

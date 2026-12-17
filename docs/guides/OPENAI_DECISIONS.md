@@ -23,9 +23,9 @@ createProvider({ type: 'openai-decisions', model: 'luna' });
 createProvider({ type: 'openai-decisions', model: 'gpt-6-luna' });
 ```
 
-These are alternative configurations. An omitted request `model` inherits the
-provider's configured selection; an explicit request `model` overrides it.
-With no provider or request model configured, the selection is `default`:
+An omitted request model inherits the configured selection. An explicit
+selection must resolve to the same upstream model as any provider binding.
+With no selection, the provider uses `default`.
 
 | Selection | Selected value | Current upstream target |
 | --- | --- | --- |

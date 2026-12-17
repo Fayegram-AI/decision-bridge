@@ -2,32 +2,28 @@ import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DecisionError, requireCondition as check, publicError } from '../errors.mjs';
-import { createBridge } from '../bridge.mjs';
-import { abortError, deadline, withSignal } from '../async.mjs';
+import { standalone } from './standalone.mjs';
+import { abortError } from '../async.mjs';
 import { VERSION } from '../version.mjs';
-import { validateRequest } from '../validation.mjs';
-import { assertCapabilities, builtInCapabilities } from '../capabilities.mjs';
-import { decisionProfile } from './decisions.mjs';
+import { validateRequestStructure } from '../validation.mjs';
 import { initialize } from './initialize.mjs';
-import { isModule } from './config-validation.mjs';
-import { loadConfig, configuredProvider } from './config.mjs';
+import { loadConfig } from './config.mjs';
 import { assertDistinctFiles, createWriter, readJson, readJsonLines } from './io.mjs';
 import { mapOrdered } from './ordered.mjs';
-import { extractionProfile } from './extractions.mjs';
 import { runLiveCli } from './live.mjs';
 import { runRoutingCli } from './routing.mjs';
 import { routingSecrets } from './routing-config.mjs';
 
 const SAMPLE_PATH = fileURLToPath(new URL('../../examples/request.json', import.meta.url));
-const BOOLS = ['help', 'version', 'pretty', 'compact', 'no-auth', 'force', 'native', 'reject-if-busy', 'no-reject-if-busy',
+const BOOLS = ['unified', 'help', 'version', 'allow-model-fallback', 'no-model-fallback', 'pretty', 'compact', 'no-auth', 'force', 'native', 'reject-if-busy', 'no-reject-if-busy',
     'jev-images', 'no-jev-images', 'jev-long-context', 'no-jev-long-context', 'interactive', 'no-interactive', 'no-routing-prompt'];
-const STRINGS = ['config', 'env-file', 'provider', 'preset', 'model', 'base-url', 'api-key-env', 'timeout-ms',
+const STRINGS = ['openrouter-protocol', 'config', 'env-file', 'fallback-model', 'provider', 'preset', 'model', 'base-url', 'api-key-env', 'timeout-ms',
   'retries', 'max-tokens', 'response-format', 'anthropic-api-version', 'anthropic-workspace-id', 'token-parameter', 'input', 'output', 'concurrency', 'provider-module', 'account-id', 'gateway-id', 'kind', 'route'];
-const FIELD_MAP = { preset: 'preset', provider: 'provider', model: 'model', 'base-url': 'baseURL', 'api-key-env': 'apiKeyEnv',
+const FIELD_MAP = { 'openrouter-protocol': 'protocol', 'fallback-model': 'fallbackModel', preset: 'preset', provider: 'provider', model: 'model', 'base-url': 'baseURL', 'api-key-env': 'apiKeyEnv',
   'timeout-ms': 'timeoutMs', retries: 'maxRetries', 'max-tokens': 'maxTokens',
   'response-format': 'responseFormat', 'anthropic-api-version': 'apiVersion', 'anthropic-workspace-id': 'workspaceId', 'token-parameter': 'tokenParameter', 'provider-module': 'module', 'account-id': 'accountId' };
 
-export const HELP = `decision-bridge ${VERSION} — typed decisions, Jev by default
+export const HELP = `decision-bridge ${VERSION} — structured decisions and extraction
 
 Usage:
   decision-bridge init [directory] [--provider NAME] [--model MODEL]
@@ -39,6 +35,7 @@ Usage:
   decision-bridge models [options]
   decision-bridge batch requests.jsonl [--concurrency 4] [options]
   decision-bridge extraction run|validate|batch request-file [options]
+  decision-bridge extraction inspect request-file --config routes.json [options]
   decision-bridge extraction init [directory] [options]
   decision-bridge live validate FILE --kind config|command|event   (offline)
   decision-bridge live replay FILE.jsonl                         (offline)
@@ -57,21 +54,27 @@ Options:
   --no-interactive          Run unattended
   --no-routing-prompt       Suppress routing clarification and its configuration exception
   --env-file FILE           Explicit .env file; existing environment takes precedence
-  --provider NAME           Select backend; default jev
+  --provider NAME           Select a backend or omit to infer it from a native model
   --preset NAME             Preset for provider custom-generative
-  --model ID                Override even the model in the input request
+  --model ID                Select a model for the call or pin it during init
+  --fallback-model ID       Select when explicit models and provider defaults are absent
+  --allow-model-fallback    Enable configured and environment model fallbacks
+  --no-model-fallback       Disable fallback IDs and implicit provider selection
   --base-url URL            API base URL; custom endpoints need --api-key-env
   --api-key-env NAME        Read credential from this environment variable
   --no-auth                 Local OpenAI-compatible endpoint only
   --timeout-ms N            End-to-end evaluation/provider deadline
-  --retries N               HTTP retries, 0–10; OpenAI/Cloudflare/OpenRouter default 0, Jev 2
+  --retries N               HTTP retries, 0–10 (standalone Jev and presets default to 2,
+                            other native providers to 0)
+  --openrouter-protocol ID  Choose v1 or alpha for native OpenRouter
+  --unified                 Use --native with OpenRouter Decisions v1 mixed questions
   --native                  Selected provider native format (init/evaluate/validate/batch)
   --jev-images              Enable experimental Jev images and box questions
   --no-jev-images           Explicitly disable Jev images
   --jev-long-context        Enable experimental Jev 262k context
   --no-jev-long-context     Explicitly disable Jev long context
   --account-id ID           Cloudflare account (otherwise CLOUDFLARE_ACCOUNT_ID)
-  --reject-if-busy          Unavailable for Clef REST; rejected before inference
+  --reject-if-busy          Forward to Clairic or fail local preflight for Clef REST
   --no-reject-if-busy       Explicitly disable Cloudflare capacity rejection
   --gateway-id ID           Use an existing Cloudflare AI Gateway
   --max-tokens N            Generative output-token budget; default 4096
@@ -87,10 +90,14 @@ Options:
   --pretty / --compact      JSON layout; default pretty (batch is always JSONL)
   --help, -h / --version, -v
 
-Without an input file, decision evaluate/validate/schema use the bundled sample.
-Extraction and Live operations require an explicit input file or stdin.
-No credentials, file reads, or network calls are needed for help/version.
-All API calls are explicit; evaluate/models/batch may access paid services.
+Explicit request, profile and --model selections must agree after alias resolution.
+Provider defaults precede optional model fallbacks. With fallback enabled and no
+provider or model, standalone commands use Jev for decisions or Clairic for extraction.
+
+Common standalone evaluate/validate/schema can use the bundled sample.
+For native, routed, extraction and Live requests, supply an input file or stdin.
+Help and version need no credentials, configuration files or network access.
+Evaluation, extraction, model listing and batches may access paid services.
 Exit codes: 0 success; 1 provider/partial-batch failure; 2 input/config/IO;
             130 interrupted. A closed downstream pipe exits 0.
 `;
@@ -136,6 +143,8 @@ function overridesFor(values) {
       ...(Object.hasOwn(overrides, 'dangerZone') ? overrides.dangerZone : {}), [field]: !!values[flag],
     };
   }
+  check(!(values['allow-model-fallback'] && values['no-model-fallback']), 'Choose one model fallback switch.', 'USAGE_ERROR');
+  if (values['allow-model-fallback'] || values['no-model-fallback']) overrides.allowModelFallback = !!values['allow-model-fallback'];
   return overrides;
 }
 
@@ -185,6 +194,10 @@ export async function runCli(argv, { stdin = process.stdin, stdout = process.std
     if (internal.signal.aborted) throw abortError();
     check(['evaluate', 'validate', 'inspect', 'schema', 'models', 'init', 'batch'].includes(command), 'Unknown command. Run --help.', 'USAGE_ERROR');
     check(!extracting || ['evaluate', 'validate', 'inspect', 'init', 'batch'].includes(command), 'Unsupported extraction command.', 'USAGE_ERROR');
+    check(!values.unified || values.native && !extracting && ['init', 'evaluate', 'validate', 'batch'].includes(command),
+      '--unified requires --native on OpenRouter Decisions v1.', 'USAGE_ERROR');
+    check(values['openrouter-protocol'] === undefined || !['schema', 'inspect'].includes(command),
+      'This command does not select an OpenRouter protocol.', 'USAGE_ERROR');
     check(values.kind === undefined, '--kind applies only to live validation.', 'USAGE_ERROR');
     check(positionals.length <= (command === 'models' ? 1 : 2), 'Too many positional arguments.', 'USAGE_ERROR');
     check(!(values.input && positionals[1]), 'Supply either --input or a positional file, not both.', 'USAGE_ERROR');
@@ -205,6 +218,13 @@ export async function runCli(argv, { stdin = process.stdin, stdout = process.std
       overrides: overridesFor(values), cwd, env, allowIncomplete: command === 'init',
       defaultProvider: extracting ? 'cloudflare-extraction' : 'jev' });
     activeEnv = loaded.env;
+    const single = loaded.config.schemaVersion === 2 ? undefined : standalone(loaded, command, values, extracting, internal.signal);
+    if (single && command === 'init' && values.route === 'auto') {
+        check(loaded.config.provider || loaded.config.model || loaded.invocation ||
+            !loaded.config.fallbackModel && !loaded.environmentModel && !loaded.env.JEV_MODEL,
+            'A routing template needs an explicit provider or model.', 'CONFIGURATION_ERROR');
+        loaded.config = single.template();
+    }
     if (loaded.config.schemaVersion === 2 || command === 'init' && values.route === 'auto') {
       explicitSecret = loaded.config.schemaVersion === 2 ? routingSecrets(loaded) : undefined;
       return await runRoutingCli(command, positionals, values, loaded, { stdin, stdout, stderr, cwd,
@@ -212,17 +232,11 @@ export async function runCli(argv, { stdin = process.stdin, stdout = process.std
     }
     check(command !== 'inspect' && values.route === undefined && !values.interactive && !values['no-interactive'] && !values['no-routing-prompt'],
       'Routing options and inspect require a schemaVersion: 2 configuration; use init --route auto to create one.', 'USAGE_ERROR');
-    check(extracting === (loaded.config.provider.endsWith('-extraction')), 'Selected provider does not match the command operation.', 'CONFIGURATION_ERROR');
-    const profile = extracting ? extractionProfile(loaded.config.provider) : decisionProfile(loaded.config.provider, loaded.config.api);
-    check(!values.native || !!profile?.native, 'This provider does not expose a separate native request format.', 'USAGE_ERROR');
-    check(!values.native || (profile && ['init', 'evaluate', 'validate', 'batch'].includes(command)),
-      '--native requires a decision provider and init/evaluate/validate/batch.', 'USAGE_ERROR');
+    check(!values.native || ['init', 'evaluate', 'validate', 'batch'].includes(command),
+      '--native requires init/evaluate/validate/batch.', 'USAGE_ERROR');
     check(!values.native || command === 'init' || values.input || positionals[1],
       '--native requires an explicit input file or -.', 'USAGE_ERROR');
-    check(command !== 'models' || !profile || profile.models,
-      'This decision provider does not implement model listing.', 'UNSUPPORTED_OPERATION');
-    activeEnv = loaded.env;
-    explicitSecret = loaded.config.apiKeyEnv ? activeEnv[loaded.config.apiKeyEnv] : undefined;
+    explicitSecret = loaded.secrets;
     const inputPath = values.input ?? positionals[1] ?? SAMPLE_PATH;
     check(!extracting || command === 'init' || values.input || positionals[1], 'Extraction requires an explicit input file or -.', 'USAGE_ERROR');
     if (values.output && values.output !== '-' && inputPath !== '-') {
@@ -230,81 +244,21 @@ export async function runCli(argv, { stdin = process.stdin, stdout = process.std
     }
     writer = await createWriter({ output: values.output, force: values.force, stdout, cwd, signal: internal.signal });
     const writeJson = value => writer.write(JSON.stringify(value, null, values.compact ? 0 : 2) + '\n');
-    const context = { stdin, cwd, signal: internal.signal,
-      maxInputBytes: Math.max(profile?.inputLimit ?? 8 * 1024 * 1024, loaded.config.maxRequestBytes ?? 0) };
-    const withModel = input => {
-      if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
-      // Apply the configured fallback independently of a custom factory's default.
-      // Preserve explicit request values (including invalid ones) for validation.
-      const model = values.model ?? (isModule(loaded.config) && !Object.hasOwn(input, 'model')
-        ? loaded.config.model : undefined);
-      const request = model === undefined ? input : { ...input, model };
-      if ((values.native || extracting) && (values['reject-if-busy'] || values['no-reject-if-busy'])) {
-        check(request.options === undefined || (request.options !== null && typeof request.options === 'object' &&
-          !Array.isArray(request.options)), 'Native execution options must be an object.');
-        return { ...request, options: { ...request.options, rejectIfBusy: !!values['reject-if-busy'] } };
-      }
-      return request;
-    };
-    const validateInput = raw => {
-      if (values.native) return profile.native(raw, profile.options(loaded.config));
-      if (profile && command !== 'schema') return profile.common(raw, profile.options(loaded.config));
-      const request = validateRequest(raw, raw?.model ?? loaded.config.model ?? 'validation-only');
-      if (!isModule(loaded.config)) assertCapabilities(request,
-        builtInCapabilities(loaded.config.provider, request.model, loaded.config));
-      return request;
-    };
+    const context = { stdin, cwd, signal: internal.signal, maxInputBytes: single.maxInputBytes };
     if (command === 'init') {
-      await writeJson(await initialize(resolve(cwd, positionals[1] ?? '.'), loaded.config, values.native, loaded.moduleBase));
-    } else if (command === 'validate' || command === 'schema') {
-      const raw = withModel(await readJson(inputPath, context));
-      const selectedModel = raw?.model ?? loaded.config.model ?? (loaded.config.provider === 'jev' ? 'jev-latest' : null);
-      const request = validateInput(raw);
-      const buildResponseSchema = command === 'schema'
-        ? (await import('../custom/generative/schema.mjs')).buildResponseSchema : undefined;
-      await writeJson(command === 'schema' ? buildResponseSchema(request.questions)
-        : { valid: true, operation: extracting ? 'extraction' : 'decision', validationScope: isModule(loaded.config) ? 'structure' : 'provider',
-          ...(loaded.config.provider.startsWith('openrouter-') ? { modelSupport: 'unverified' } : {}),
-          ...(extracting ? { fieldCount: Object.keys(request.fields).length } : { questionCount: Object.keys(request.questions).length }), model: selectedModel,
-          ...(profile?.resolveModel ? { resolvedModel: profile.resolveModel(request.model) } : {}),
-          ...(values.native ? { native: true } : {}) });
-    } else {
-      let request;
-      if (command === 'evaluate') {
-        // Validate before constructing a provider or issuing any network request.
-        request = withModel(await readJson(inputPath, context));
-        // Validate structure without inventing the custom provider's default model.
-        // The actual model is resolved by bridge.evaluate after provider creation.
-        validateInput(request);
-      }
-      const provider = await configuredProvider(loaded, { signal: internal.signal });
-      const bridge = extracting ? undefined : createBridge({ provider, timeoutMs: loaded.config.timeoutMs ?? 60000 });
-      async function evaluateInput(input) {
-        if (extracting) return values.native ? provider.createExtraction(input, { signal: internal.signal }) : provider.extract(input, { signal: internal.signal });
-        if (!values.native) return bridge.evaluate(input, { signal: internal.signal });
-        const budget = deadline(loaded.config.timeoutMs ?? 60000, internal.signal);
-        try {
-          budget.throwIfAborted();
-          const result = await withSignal(Promise.resolve().then(() => {
-            const request = validateInput(input);
-            budget.throwIfAborted();
-            return provider.createDecision(request, { signal: budget.signal });
-          }), budget.signal);
-          budget.throwIfAborted();
-          return result;
-        } catch (error) {
-          if (internal.signal.aborted) throw abortError();
-          if (budget.timedOut) throw new DecisionError('Native decision deadline exceeded.', { code: 'TIMEOUT' });
-          throw error;
-        } finally { budget.close(); }
-      }
-      if (command === 'models') await writeJson(await bridge.listModels({ signal: internal.signal }));
-      else if (command === 'evaluate') await writeJson(await evaluateInput(request));
-      else {
+      await writeJson(await initialize(resolve(cwd, positionals[1] ?? '.'), single.template(), values.native, loaded.moduleBase,
+          !loaded.config.provider && loaded.config.fallbackModel !== undefined && !loaded.invocation && !loaded.config.model, values.unified));
+    } else if (command === 'schema') {
+      const { buildResponseSchema } = await import('../custom/generative/schema.mjs');
+      await writeJson(buildResponseSchema(validateRequestStructure(await readJson(inputPath, context)).questions));
+    } else if (command === 'validate') await writeJson(single.validate(await readJson(inputPath, context)));
+    else if (command === 'models') await writeJson(await single.models());
+    else if (command === 'evaluate') await writeJson(await single.evaluate(await readJson(inputPath, context)));
+    else {
         let failed = false;
         async function evaluateLine(row) {
           if (row.error) return { line: row.line, ok: false, error: row.error };
-          try { return { line: row.line, ok: true, result: await evaluateInput(withModel(row.input)) }; }
+          try { return { line: row.line, ok: true, result: await single.evaluate(row.input) }; }
           catch (error) { return { line: row.line, ok: false, error: scrub(publicError(error), activeEnv, explicitSecret) }; }
         }
         try {
@@ -319,7 +273,6 @@ export async function runCli(argv, { stdin = process.stdin, stdout = process.std
         }
         await writer.finish();
         return internal.signal.aborted ? 130 : failed ? 1 : 0;
-      }
     }
     await writer.finish();
     return 0;

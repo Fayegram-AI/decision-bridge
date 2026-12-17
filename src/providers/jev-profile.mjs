@@ -1,6 +1,10 @@
 import { optionsObject } from '../options.mjs';
 import { requireCondition as check } from '../errors.mjs';
 
+export const JEV_DEFAULT_MODEL = 'jev-latest';
+export const pinnedJev = model => /^jev-\d+\.\d+\.\d+$/.test(model);
+export const knownJev = model => [JEV_DEFAULT_MODEL, 'jev-preview'].includes(model) || pinnedJev(model);
+
 export const JEV_REQUEST_LIMIT = 32 * 1024 * 1024;
 export const JEV_RESULT_OPTIONS = Object.freeze({ native: true, nullableUsage: true });
 
@@ -14,8 +18,9 @@ export function jevDangerZone(value = {}) {
     return Object.freeze({ images: images ?? false, longContext: longContext ?? false });
 }
 
-/** Both current aliases resolve to Jev 1.14; image features remain explicit opt-ins. */
+/** Alias targets may move. Image features remain explicit opt-ins. */
 export function jevFeatures(model, dangerZone = {}) {
+    if (typeof model === 'string') model = model.trim();
     const version = /^jev-(\d+)\.(\d+)\.(\d+)$/.exec(model ?? '');
     const boxes = ['jev-latest', 'jev-preview'].includes(model) || (version !== null &&
         (Number(version[1]) > 1 || (Number(version[1]) === 1 && Number(version[2]) >= 14)));

@@ -1,3 +1,4 @@
+import { withinProbabilityTolerance } from '../probabilities.mjs';
 import { DecisionError, requireCondition as check } from '../errors.mjs';
 import { cloneJson, freezeJson, isRecord, requireResponseFields, projectResponseFields } from '../validation.mjs';
 import { builtInCapabilities } from '../capabilities.mjs';
@@ -106,7 +107,7 @@ export function validateDecisionResponse(input, request, { allowRefusals = false
         invalid(Array.isArray(answer.probabilities) && answer.probabilities.length === supplied.length, 'Decision distribution count mismatch.');
         const values = new Set(q.type === 'choice' ? q.choices.map(option => option.value) : q.levels.map((_, i) => i));
         const seen = new Set();
-        let total = 0;
+
         let mean = 0;
         for (const item of answer.probabilities) {
             const keys = q.type === 'choice' ? ['value', 'probability'] : ['value', 'label', 'probability'];
@@ -114,13 +115,12 @@ export function validateDecisionResponse(input, request, { allowRefusals = false
             invalid(values.has(item.value) && !seen.has(item.value), 'Decision distribution values mismatch.');
             seen.add(item.value);
             probability(item.probability);
-            total += item.probability;
             if (q.type === 'score') {
                 invalid(item.label === q.levels[item.value].label, 'Decision score label mismatch.');
                 mean += item.value * item.probability;
             }
         }
-        invalid(Math.abs(total - 1) <= 1e-3, 'Decision probabilities must sum to 1.');
+        invalid(withinProbabilityTolerance(answer.probabilities.map(item => item.probability)), 'Decision probabilities must sum to 1.');
         if (q.type === 'choice') invalid(values.has(answer.choice), 'Decision choice is not a supplied value.');
         else invalid(typeof answer.score === 'number' && Number.isFinite(answer.score) && answer.score >= 0 &&
             answer.score <= supplied.length - 1 && Math.abs(answer.score - mean) <= 0.02 * supplied.length,

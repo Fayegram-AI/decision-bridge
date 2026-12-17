@@ -31,7 +31,7 @@ test('field, asset and reference support is decided upstream for existing and un
         const request = { state: 'Read file', assets: { file: pdf, photo: webp },
             fields: { date: { type: 'date', unit: 'label', null_threshold: 0 } }, reference_date: '2026-11-13' };
         let calls = 0;
-        const provider = createExtractionProvider({ type: 'openrouter-extraction', model, apiKey: 'fixture',
+        const provider = createExtractionProvider({ type: 'openrouter-extraction', protocol: 'alpha', model, apiKey: 'fixture',
             fetchImpl: async (_url, init) => {
                 calls++;
                 const body = JSON.parse(init.body);
@@ -58,7 +58,7 @@ test('common image-only extraction, WebP and optional spans survive batches and 
     const provider = createExtractionProvider({ type: 'openrouter-extraction', model: 'cloudflare/clairic', apiKey: 'fixture',
         fetchImpl: async (_url, init) => {
             bodies.push(JSON.parse(init.body));
-            return Response.json({ model: 'served', answers: { names: { type: 'list', value: ['Ada', 'Lin'], spans: [null, [0, 3]], source: 'image', spell_confidence: 0.93751 } },
+            return Response.json({ model: 'served', answers: { names: { type: 'multi_extract_text', value: ['Ada', 'Lin'], spans: [null, [0, 3]], source: 'image', spell_confidence: 0.93751 } },
                 usage: { input_tokens: 1, output_tokens: 0 }, state_text: null });
         } });
     const request = { images: [image, 'data:image/webp;base64,' + webp.data_base64], fields: { names: { type: 'list', items: 'text', unit: 'label' } } };

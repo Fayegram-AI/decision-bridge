@@ -14,7 +14,7 @@ export function defineGenerativeProvider(definition) {
 
 /** Explicit opt-in presets; the native createProvider registry does not load these. */
 export function createGenerativeProvider(configuration) {
-    optionsObject(configuration, ['type', 'apiKey', 'model', 'baseURL', 'responseFormat',
+    optionsObject(configuration, ['type', 'apiKey', 'model', 'allowModelFallback', 'fallbackModel', 'baseURL', 'responseFormat',
         'tokenParameter', 'apiVersion', 'workspaceId', 'maxTokens', 'parameters', 'timeoutMs', 'maxRetries',
         'maxRequestBytes', 'maxResponseBytes', 'fetchImpl'], 'Generative configuration');
     check(Object.hasOwn(configuration, 'type') && typeof configuration.type === 'string' && configuration.type.trim(),

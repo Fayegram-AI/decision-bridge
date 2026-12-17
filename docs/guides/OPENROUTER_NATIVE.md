@@ -1,15 +1,16 @@
 # OpenRouter native Decisions and Extractions
 
 Use `openrouter-decisions` for OpenRouter's native Decisions API and
-`openrouter-extraction` for Extractions. Both require an explicit model ID and
+`openrouter-extraction` for Extractions. Both need an upstream ID and
 read `OPENROUTER_API_KEY` for the official endpoint. The SDK accepts native model
 IDs without an account catalog allowlist. The service determines model access.
 Leading and trailing whitespace does not change model selection.
 The separate `custom/generative` preset `openrouter` uses chat completions and
 elicited probabilities.
 
-Set `model` on the provider or each request. A request can omit it to use the
-provider's configured model; an explicit value must be a nonempty string.
+A provider `model` pins a single ID. Leave it unset for request-level selection
+or configure `fallbackModel` for requests without an ID. OpenRouter receives
+literal upstream IDs, including names that resemble native provider aliases.
 Native `session_id` and `user` identifiers accept up to 256 Unicode code points.
 
 ## Decisions
@@ -29,10 +30,14 @@ const result = await createBridge({ provider }).evaluate({
 console.log(result.answers.passed.noul, result.meta.upstreamProvider);
 ```
 
-The default endpoint is `POST https://openrouter.ai/api/alpha/decisions`.
-Setting `api: 'systemone'` explicitly selects `/api/v1/systemone`. The SDK does
-not switch endpoints after an error. A custom `baseURL` must be an origin and
-requires an explicit key. Requests default to 8 MiB, responses to 8 MiB, and
+The official origin defaults to `POST https://openrouter.ai/api/v1/decisions`
+for both operations. A custom `baseURL` requires an origin and an explicit key.
+Custom origins default to `protocol: 'alpha'` for compatibility. Set
+`protocol: 'v1'` or `'alpha'` explicitly on either provider to override the
+origin default. Alpha uses `/api/alpha/decisions` and `/api/alpha/extractions`.
+
+Setting `api: 'systemone'` selects `/api/v1/systemone` and excludes `protocol`.
+No failure triggers a protocol change. Requests default to 8 MiB, responses to 8 MiB, and
 retries to zero; each byte budget can be raised through 64 MiB.
 
 `provider.createDecision(request)` accepts native `model`, `state`, `questions`,
@@ -47,7 +52,7 @@ Optional Noul confidence is retained under `meta.openRouter.answers[id].confiden
 the common Noul answer contains its probability.
 
 With the default `api: 'decisions'`, `provider.listModels()` queries
-`/api/v1/models?endpoints=/api/alpha/decisions`. Extraction-only models are excluded.
+`/api/v1/models?output_modalities=decisions`.
 The result retains catalogue metadata and model-card metadata, including endpoint
 and architecture information. The CLI `models` command uses the same catalogue.
 
@@ -74,9 +79,41 @@ strings, without fetching them. Embedded audio uses raw base64 and a format on
 the wire. Image `detail` accepts `auto`, `low` or `high`. The OpenRouter adapter
 has no common `resolution` setting. See the [CSV example](../../examples/openrouter-media.mjs).
 
-Native Decisions assets carry base64 PNG or JPEG images. Core validates asset
+Native Decisions assets carry base64 PNG or JPEG images. The SDK validates asset
 bytes and forwards the references in state, instructions or criteria. OpenRouter
 interprets references and applies model-specific limits.
+
+## Unified questions
+
+Use `createUnifiedDecision()` on a Decisions v1 provider to send judgments
+and typed value questions together. Choose a model with an endpoint that
+supports the entire request. The two discovery lists alone cannot establish
+that combination.
+
+```javascript
+const mixed = createProvider({ type: 'openrouter-decisions', protocol: 'v1' });
+const { decision } = await mixed.createUnifiedDecision({
+    model: process.env.MIXED_MODEL,
+    state: 'Invoice total USD 1080',
+    questions: {
+        invoice: { type: 'predicate', instructions: 'Is this an invoice?' },
+        total: { type: 'extract_number', criteria: { unit: 'USD' } },
+    },
+});
+const total = decision.answers.total;
+if (total.type !== 'refusal') console.log(total.value);
+```
+
+A unified call sends one native request. A `predicate` answer has type `noul`.
+Individual refusals remain in `decision.answers`. The dedicated judgment
+and extraction methods raise `MODEL_REFUSAL` with `refusedQuestions` when a
+complete result is unavailable due to a refusal. HTTP errors can include
+`acceptedQuestionTypes` for recognized types advertised by the service.
+
+For requests with value questions, use named assets. Reference each asset in
+state or a question when state is present. Use PDF and WebP assets only in
+the value portion of a mixed request. Use judgment-only requests for ordered
+media parts. The common bridge and routers keep their separate operation types.
 
 ## Extractions
 
@@ -94,7 +131,11 @@ const result = await provider.extract({
 console.log(result.extraction.answers.total.value);
 ```
 
-The endpoint is `POST /api/alpha/extractions`. `extract()` accepts common
+In v1, both extraction methods translate `fields` to `questions`. Scalar,
+estimate and forecast fields use `extract_<type>`. Lists use
+`multi_extract_text`, `multi_extract_number` or `multi_extract_date`.
+Instructions stay on the question and field options become `criteria`.
+Results use the original field types on both protocols. `extract()` accepts common
 `state`, `fields`, `images`, `reference_date`, and optional `model`. Common
 PNG/JPEG/WebP images become native assets. Image-only requests omit native
 `state`; requests with text append generated references. Cloudflare-specific request
@@ -134,7 +175,13 @@ decision-bridge init ./decisions --provider openrouter-decisions --model cloudfl
 decision-bridge extraction init ./extract --provider openrouter-extraction --model VENDOR/MODEL
 decision-bridge evaluate request.json --config decisions/decision.config.json
 decision-bridge extraction run native.json --native --config extract/decision.config.json
+decision-bridge init ./mixed --provider openrouter-decisions --model VENDOR/MODEL --openrouter-protocol v1 --native --unified
+decision-bridge validate mixed/request.json --config mixed/decision.config.json --native --unified
 ```
+
+Use `--native --unified` with standalone Decisions v1 for `init`, `validate`,
+`evaluate` or `batch`. Set `--openrouter-protocol v1` or
+`--openrouter-protocol alpha` to override the standalone profile.
 
 Both profiles support offline validation, common/native initialization, evaluation
 and JSONL batching. Set `providerPreferences` in configuration JSON for either
@@ -152,5 +199,6 @@ so the local attempt budget owns recovery. Explicit upstream fallback is availab
 on routes without local failover. Native envelopes use the dedicated methods;
 common routers return their established decision or extraction envelopes.
 
-See the official [OpenAPI schema](https://openrouter.ai/openapi.json) and
+See [OpenRouter's v1 guide](https://openrouter.ai/blog/announcements/decisions-api-v1/),
+the [OpenAPI schema](https://openrouter.ai/openapi.json) and
 [multimodal Decisions guide](https://openrouter.ai/docs/guides/community/multimodal-decisions).

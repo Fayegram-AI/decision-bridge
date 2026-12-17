@@ -20,17 +20,19 @@ read exactly the named variable. See [credential lookup](../reference/CONFIGURAT
 
 ## My model or base URL seems ignored
 
-For single-provider profiles, unknown options are rejected, but model precedence still matters:
-`--model > request.model > resolved config/environment model > provider default`.
+Check the request, `--model` and the configured model together. They must
+agree. To switch per request, remove the saved pin. A provider default wins
+over `fallbackModel` and `DECISION_MODEL`.
 Provider changes discard
 incompatible fields inherited from a different JSON profile. Use a complete
 explicit config. A compatible base includes its version prefix, not the final
 `/chat/completions` path. Jev and the custom Anthropic preset require origins
 without a path. See [configuration](../reference/CONFIGURATION.md#precedence).
 
-Routing registries ignore `DECISION_*` selection variables and reject
-provider/model override flags. Change the concrete route's `config` and choose it
-with `--route`. Request `model` narrows eligible targets instead of changing them.
+In a registry, move nested model values to `route.model`. Use `--route`
+to choose a destination and `--model` to constrain selection. Registries
+ignore environment model IDs. Check the saved fallback permission when an
+unbound destination has no default.
 
 ## Automatic routing has no eligible target or remains ambiguous
 

@@ -17,7 +17,7 @@ test('explicit route/default selection, immutable policy and direct calls bypass
     assert.equal((await router.evaluate(request, { route: 'a' })).meta.routing.method, 'direct');
     await assert.rejects(router.evaluate(request), { code: 'CONFIGURATION_ERROR' });
     assert.throws(() => router.inspect(request, { route: 'missing' }), { code: 'CONFIGURATION_ERROR' });
-    const direct = createDecisionRouter({ routes: { a: { provider: worker('a') } } });
+    const direct = createDecisionRouter({ routes: { a: { model: 'a', provider: worker('a') } } });
     await assert.rejects(direct.evaluate(request), { code: 'CONFIGURATION_ERROR' });
     await assert.rejects(direct.evaluate({ ...request, model: 'b' }, { route: 'a' }), { code: 'NO_ELIGIBLE_ROUTE' });
     assert.throws(() => createDecisionRouter({ routes: { a: { provider: createBridge({ provider: worker('a') }) } } }), { code: 'CONFIGURATION_ERROR' });
@@ -135,10 +135,10 @@ test('failover only replays typed capacity/rate failures, retains prepared input
 });
 
 test('canonical aliases, duplicate native targets, extraction operation and observer isolation', async () => {
-    const alias = createDecisionRouter({ routes: { native: { config: { type: 'openai-decisions', apiKey: 'test', model: 'default' } } }, defaultRoute: 'native' });
+    const alias = createDecisionRouter({ routes: { native: { model: 'default', config: { type: 'openai-decisions', apiKey: 'test' } } }, defaultRoute: 'native' });
     assert.equal(alias.inspect({ ...request, model: 'gpt-6-luna' }).outcome, 'selected');
-    assert.throws(() => createDecisionRouter({ routes: { a: { config: { type: 'openai-decisions', apiKey: 'test', model: 'default' } },
-        b: { config: { type: 'openai-decisions', apiKey: 'test', model: 'luna' } } } }), { code: 'CONFIGURATION_ERROR' });
+    assert.throws(() => createDecisionRouter({ routes: { a: { model: 'default', config: { type: 'openai-decisions', apiKey: 'test' } },
+        b: { model: 'luna', config: { type: 'openai-decisions', apiKey: 'test' } } } }), { code: 'CONFIGURATION_ERROR' });
     const extraction = createExtractionRouter({ defaultRoute: 'auto', routes: {
         auto: { policy: 'deterministic', candidates: ['text', 'decision'] }, decision: { provider: worker('d') },
         text: { config: { type: 'cloudflare-extraction', apiKey: 'test', accountId: 'account', fetchImpl: async () => jsonResponse({ success: true, result: {
@@ -154,7 +154,7 @@ test('canonical aliases, duplicate native targets, extraction operation and obse
 
 test('Cloudflare PDF attachment limits exclude only the Cloudflare route', async () => {
     const fields = { total: { type: 'number' } };
-    const documents = Array(5).fill(pdfDataUrl);
+    const documents = Array(33).fill(pdfDataUrl);
     const result = { extraction: { model: 'local', answers: { total: { type: 'number', value: 12 } },
         truncated: false, usage: { input_tokens: 3, output_tokens: 0 } }, meta: {} };
     const provider = {
@@ -165,7 +165,7 @@ test('Cloudflare PDF attachment limits exclude only the Cloudflare route', async
     };
     const router = createExtractionRouter({ routes: {
         auto: { policy: 'deterministic', candidates: ['cloudflare', 'local'] },
-        cloudflare: { config: { type: 'cloudflare-extraction', transport: 'binding', model: 'clairic-flash',
+        cloudflare: { model: 'clairic-flash', config: { type: 'cloudflare-extraction', transport: 'binding',
             ai: { async run() { assert.fail('Cloudflare must reject five attachments before dispatch'); } } } },
         local: { operation: 'extraction', provider },
     }, defaultRoute: 'auto' });

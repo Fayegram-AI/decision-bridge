@@ -1,4 +1,7 @@
 // Shared operation-independent state machine; existing bridges own result validation.
+import { forConsumer } from '../client-selection.mjs';
+import { matchesBinding, constraintType, ownership } from './ownership.mjs';
+import { reconcile } from '../model-selection.mjs';
 import { optionsObject } from '../options.mjs';
 import { validateSignal } from '../async.mjs';
 import { DecisionError, requireCondition as check } from '../errors.mjs';
@@ -6,7 +9,7 @@ import { validateRequestStructure, cloneJson, freezeJson } from '../validation.m
 import { validateExtractionStructure } from '../extraction/validation.mjs';
 import { routerOptions, ids, integer } from './configuration.mjs';
 import { createTargets } from './targets.mjs';
-import { eligible, inspection, selectorReadiness, assertRequired, noEligible } from './eligibility.mjs';
+import { inspection, selectorReadiness, assertRequired, noEligible } from './eligibility.mjs';
 import { refreshEligibility, candidateDiagnostics } from './preflight.mjs';
 import { openRouterCatalog } from './openrouter-catalog.mjs';
 import { routingBudget } from './budget.mjs';
@@ -27,7 +30,9 @@ export function makeRouter(input, operation) {
     // Neutral admission accepts the largest contract; candidate preflights enforce their own limits.
     const structure = operation === 'decision' ? value => validateRequestStructure(value, { maxJsonNodes: MAX_JSON_NODES })
         : value => validateExtractionStructure(value, { allowZeroThreshold: true, numericListInteger: true });
+    const normalized = new WeakSet();
     function callOptions(value) {
+        if (normalized.has(value)) return { ...value };
         optionsObject(value, CALL_FIELDS, 'Routing call options');
         const { signal, onAmbiguity, ...json } = value;
         validateSignal(signal);
@@ -37,7 +42,7 @@ export function makeRouter(input, operation) {
         check(route !== undefined && (route === 'auto' ? !!policy : registry.has(route)), 'Select a configured route or set defaultRoute.', 'CONFIGURATION_ERROR');
         if (call.candidates !== undefined) {
             ids(call.candidates, 'call.candidates');
-            check(route === 'auto' && call.candidates.every(id => policy.candidates.includes(id)), 'Call candidates must narrow auto.candidates.', 'CONFIGURATION_ERROR');
+            check((route === 'auto' || !call.route && policy) && call.candidates.every(id => policy.candidates.includes(id)), 'Call candidates must narrow auto.candidates.', 'CONFIGURATION_ERROR');
         }
         if (call.labels !== undefined) check(Array.isArray(call.labels) && call.labels.length <= 100 &&
             call.labels.every(label => typeof label === 'string' && label.length > 0 && label.length <= 100), 'Invalid routing labels.', 'CONFIGURATION_ERROR');
@@ -45,7 +50,30 @@ export function makeRouter(input, operation) {
         check(call.onAmbiguity === undefined || typeof call.onAmbiguity === 'function', 'onAmbiguity must be a function.', 'CONFIGURATION_ERROR');
         check(call.clarify === undefined || typeof call.clarify === 'boolean', 'clarify must be boolean.', 'CONFIGURATION_ERROR');
         if (call.timeoutMs !== undefined) integer(call.timeoutMs, 'timeoutMs');
-        return { ...call, route };
+        const result = { ...call, route, implicit: call.route === undefined };
+        normalized.add(result);
+        return result;
+    }
+    // CLI flags are separate constraints. Carry them through re-inspection without
+    // changing the spelling of the row or sharing state with another batch item.
+    const invocations = new WeakMap();
+    function resolveCall(call, request, original) {
+        call.invocation = invocations.get(original);
+        if (call.route === 'auto' || !call.implicit || !policy) return;
+        const target = registry.get(call.route);
+        if (request.model !== undefined && (!matchesBinding(target, request.model) || !matchesBinding(target, call.invocation)
+            || !ownership(registry, policy, operation, request.model, new Set([call.route]))(target))) call.route = 'auto';
+        check(!call.candidates || call.route === 'auto', 'Call candidates must narrow auto.candidates.', 'CONFIGURATION_ERROR');
+    }
+    function constrain(input, value, model) {
+        if (model === undefined) return input;
+        const request = structure(forConsumer(input));
+        const call = callOptions(value);
+        resolveCall(call, { ...request, model });
+        reconcile(constraintType(registry, policy, operation, call, model), request.model, model);
+        const constrained = { ...request, model: request.model ?? model };
+        invocations.set(constrained, model);
+        return constrained;
     }
     function callback(call) {
         return call.route === 'auto' && call.clarify !== false && policy.clarification?.enabled !== false
@@ -76,22 +104,38 @@ export function makeRouter(input, operation) {
         } };
         try {
             await budget.run('work', async signal => {
-                ticket.request = freezeJson(structure(input));
+                ticket.request = freezeJson(structure(forConsumer(input)));
+                if (ticket.request.model !== undefined) ticket.diagnostics.requestedModel = ticket.request.model;
+                resolveCall(call, ticket.request, input);
+                // Resolve an opaque default before deciding which policy owns preparation.
+                // A caller-selected route remains direct even if initialization reveals a pin.
+                if (call.implicit && policy && call.route !== 'auto' && ticket.request.model !== undefined) {
+                    const target = registry.get(call.route);
+                    if (!target.type && target.enabled && target.operation === operation && target.isReady()) {
+                        await target.initialize(signal);
+                        resolveCall(call, ticket.request, input);
+                    }
+                }
+                ticket.requestedRoute = ticket.diagnostics.requestedRoute = call.route;
+                ticket.clarify = callback(call);
                 prerequisites(call, ticket.clarify);
                 if (options.prepare) {
                     let prepared;
                     try { prepared = await options.prepare(ticket.request, Object.freeze({ operation, requestedRoute: call.route, signal })); }
                     catch { throw new DecisionError('Routing preparation failed.', { code: 'EXTENSION_ERROR' }); }
-                    ticket.request = freezeJson(structure(prepared === undefined ? ticket.request : prepared));
+                    if (prepared !== undefined) {
+                        const next = structure(prepared);
+                        const original = ticket.request.model;
+                        if (next.model !== undefined) {
+                            check(original !== undefined, 'Preparation cannot add a model.', 'EXTENSION_ERROR');
+                            const type = constraintType(registry, policy, operation, call, original);
+                            reconcile(type, next.model, original, 'EXTENSION_ERROR');
+                        }
+                        ticket.request = freezeJson(original === undefined ? next : { ...next, model: original });
+                    }
                 }
                 const direct = call.route === 'auto' ? undefined : call.route;
-                let report = eligible(registry, policy, ticket.request, operation, call, cooldowns, { direct });
-                // Only locally possible, enabled targets initialize. Never import disabled modules.
-                for (const id of [...report.verified, ...report.provisional]) {
-                    if (signal.aborted) return;
-                    await registry.get(id).initialize(signal);
-                }
-                report = await refreshEligibility(state, ticket.request, call, signal, { direct });
+                const report = await refreshEligibility(state, ticket.request, call, signal, { direct });
                 ticket.report = report;
                 ticket.diagnostics.candidates = candidateDiagnostics(report);
                 if (!report.verified.length) noEligible(report);
@@ -115,11 +159,12 @@ export function makeRouter(input, operation) {
         operation,
         inspect(input, value = {}) {
             const call = callOptions(value);
-            const request = structure(input);
+            const request = structure(forConsumer(input));
+            resolveCall(call, request, input);
             return inspection(registry, policy, request, operation, call, cooldowns, !!options.prepare, call.route, !!callback(call), catalog);
         },
         [operation === 'decision' ? 'evaluate' : 'extract']: async (input, call = {}) => execute(await prepare(input, call)),
     });
-    routerInternals.set(router, { operation, callOptions, prepare, execute });
+    routerInternals.set(router, { operation, callOptions, prepare, execute, constrain });
     return router;
 }

@@ -1,4 +1,6 @@
 // JSON configuration adapts to the browser-safe routing registry without eager imports.
+import { inferType, canonical, policyFields } from '../model-selection.mjs';
+import { registryEnvironment, factoryProfiles } from '../routing/targets.mjs';
 import { optionsObject } from '../options.mjs';
 import { cloneJson, isRecord } from '../validation.mjs';
 import { requireCondition as check } from '../errors.mjs';
@@ -9,12 +11,13 @@ import { providerEnvironmentValue } from '../runtime-env.mjs';
 import { configuredProvider } from './provider-loader.mjs';
 import { validateApiKey } from '../transport.mjs';
 
-const ROUTE_KEYS = ['operation', 'enabled', 'required', 'description', 'config', 'singleDispatch', 'allowGenerative', 'cooldownGroup'];
+const ROUTE_KEYS = ['model', 'fallbackModel', 'operation', 'enabled', 'required', 'description', 'config', 'singleDispatch', 'allowGenerative', 'cooldownGroup'];
 export function validateRoutingConfig(input) {
     const config = cloneJson(input, 'routing configuration', 'CONFIGURATION_ERROR');
-    optionsObject(config, ['$schema', 'schemaVersion', 'routes', 'defaultRoute', 'policyRevision', 'workTimeoutMs', 'clarificationTimeoutMs', 'observerTimeoutMs'], 'Routing configuration');
+    optionsObject(config, ['$schema', 'schemaVersion', 'allowModelFallback', 'routes', 'defaultRoute', 'policyRevision', 'workTimeoutMs', 'clarificationTimeoutMs', 'observerTimeoutMs'], 'Routing configuration');
     check(config.schemaVersion === 2 && isRecord(config.routes), 'Routing configuration requires schemaVersion: 2 and routes.', 'CONFIGURATION_ERROR');
     check(config.$schema === undefined || (typeof config.$schema === 'string' && config.$schema.trim()), 'Invalid schema reference.', 'CONFIGURATION_ERROR');
+    policyFields(config);
     const names = Object.keys(config.routes);
     check(names.length > 0 && names.length <= 257 && names.every(validId), 'Invalid registry IDs.', 'CONFIGURATION_ERROR');
     check(config.defaultRoute === undefined || names.includes(config.defaultRoute), 'Unknown defaultRoute.', 'CONFIGURATION_ERROR');
@@ -24,7 +27,15 @@ export function validateRoutingConfig(input) {
     for (const [id, route] of Object.entries(config.routes)) {
         if (id === 'auto') continue;
         optionsObject(route, ROUTE_KEYS, 'Configured route');
-        check(isRecord(route.config) && route.config.schemaVersion !== 2 && typeof route.config.provider === 'string', 'Concrete route requires provider configuration.', 'CONFIGURATION_ERROR');
+        check(isRecord(route.config) && route.config.schemaVersion !== 2, 'Concrete route requires provider configuration.', 'CONFIGURATION_ERROR');
+        check(!Object.hasOwn(route.config, 'model') && !Object.hasOwn(route.config.options ?? {}, 'model'),
+            'Move config.model or config.options.model to route.model.', 'CONFIGURATION_ERROR');
+        check(!Object.hasOwn(route.config, 'fallbackModel') && !Object.hasOwn(route.config, 'allowModelFallback'),
+            'Use route.fallbackModel and registry allowModelFallback.', 'CONFIGURATION_ERROR');
+        policyFields(route);
+        if (route.config.provider === undefined) route.config.provider = inferType(route.model, route.operation);
+        const type = route.config.preset ?? route.config.provider;
+        if (route.model !== undefined) canonical(type, route.model, 'CONFIGURATION_ERROR');
         route.config = validateConfig(route.config, { complete: route.enabled !== false });
         check(route.operation === undefined || ['decision', 'extraction'].includes(route.operation), 'Unknown route operation.', 'CONFIGURATION_ERROR');
         check(route.operation === undefined || (route.operation === 'extraction') === (route.config.provider.endsWith('-extraction')), 'Route operation mismatch.', 'CONFIGURATION_ERROR');
@@ -53,9 +64,11 @@ export function routingOptions(loaded) {
             if (!config.noAuth && (!isModule(config) || config.apiKeyEnv)) {
                 try { validateApiKey(apiKey); } catch { ready = false; }
             }
-            return [id, { ...rest, kind: config.provider === 'custom-decision' ? 'decision' : 'generative',
-                ...(config.model === undefined ? {} : { model: config.model }), ready,
-                factory: ({ signal }) => configuredProvider({ ...loaded, config }, { signal }) }];
+            // The route is the sole author of the binding. Pass it to a module when constructing its client.
+            const options = isModule(config) && rest.model !== undefined ? { ...config, model: rest.model } : config;
+            const factory = ({ signal }) => configuredProvider({ ...loaded, config: options }, { signal });
+            factoryProfiles.set(factory, { type: config.preset ?? 'custom' });
+            return [id, { ...rest, kind: config.provider === 'custom-decision' ? 'decision' : 'generative', ready, factory }];
         }
         const native = Object.fromEntries(Object.entries(config).filter(([key]) => !['$schema', 'schemaVersion', 'provider', 'apiKeyEnv'].includes(key)));
         check(config.baseURL === undefined || config.apiKeyEnv !== undefined,
@@ -68,7 +81,10 @@ export function routingOptions(loaded) {
         if (native.accountId === undefined) delete native.accountId;
         return [id, { ...rest, config: native }];
     }));
-    return { ...settings, routes: targets };
+    const options = { ...settings, routes: targets };
+    if (loaded.permission !== undefined) options.allowModelFallback = loaded.permission;
+    registryEnvironment.set(targets, { DECISION_ALLOW_MODEL_FALLBACK: loaded.env.DECISION_ALLOW_MODEL_FALLBACK });
+    return options;
 }
 
 export function routingSecrets(loaded) {

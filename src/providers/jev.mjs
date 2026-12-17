@@ -1,10 +1,11 @@
+import { executeModel, clientOptions, admitted } from '../client-selection.mjs';
 import { optionsObject, TRANSPORT_FIELDS } from '../options.mjs';
 import { withResponseMeta, requireCondition as check } from '../errors.mjs';
 import { freezeJson, isRecord, validateResult, validateNativeResult } from '../validation.mjs';
 import { JsonTransport, parseBaseURL, validateApiKey } from '../transport.mjs';
-import { environmentValue, providerEnvironmentValue } from '../runtime-env.mjs';
+import { providerEnvironmentValue } from '../runtime-env.mjs';
 import { builtInCapabilities } from '../capabilities.mjs';
-import { jevDangerZone, jevHeaders, jevRequestLimit, JEV_RESULT_OPTIONS } from './jev-profile.mjs';
+import { pinnedJev, JEV_DEFAULT_MODEL, jevDangerZone, jevHeaders, jevRequestLimit, JEV_RESULT_OPTIONS } from './jev-profile.mjs';
 import { prepareCommonJevDecision, prepareJevDecision } from './jev-preflight.mjs';
 
 /** Native TypeSafe HTTP provider: one shared-state request, no chat emulation. */
@@ -17,8 +18,8 @@ export class JevProvider {
 
   constructor(options = {}) {
     const { apiKey,
-    model = environmentValue('JEV_MODEL')?.trim() || 'jev-latest',
-    baseURL = 'https://api.typesafe.ai', dangerZone, ...transportOptions } = Object.assign(Object.create(null), optionsObject(options,
+    model = JEV_DEFAULT_MODEL,
+    baseURL = 'https://api.typesafe.ai', dangerZone, ...transportOptions } = Object.assign(Object.create(null), clientOptions(this, 'jev', options,
       ['apiKey', 'model', 'baseURL', 'dangerZone', ...TRANSPORT_FIELDS], 'Jev options'));
     const endpointInfo = parseBaseURL(baseURL, { originOnly: true });
     const supplied = apiKey === undefined && endpointInfo.origin === 'https://api.typesafe.ai'
@@ -33,7 +34,11 @@ export class JevProvider {
       headers: { authorization: `Bearer ${key}`, ...jevHeaders(this.#options.dangerZone) }, secrets: [key] });
   }
 
-  async evaluate(input, options = {}) {
+  evaluate(input, options = {}) {
+      return executeModel(this, input, options, this.#evaluate);
+  }
+
+  async #evaluate(input, options) {
     const prepared = prepareCommonJevDecision(input, this.#options);
     const { decision, meta } = await this.#perform(prepared, options);
     const common = validateResult(decision, prepared.request.questions, JEV_RESULT_OPTIONS);
@@ -45,17 +50,30 @@ export class JevProvider {
 
   getResultValidationOptions() { return JEV_RESULT_OPTIONS; }
 
-  validateRequest(request) { prepareCommonJevDecision(request, this.#options); }
+  validateRequest(request) {
+    prepareCommonJevDecision(admitted(this, request).request, this.#options);
+  }
 
   /** Native JSON assets allow images anywhere in state, instructions or criteria. */
-  async createDecision(input, options = {}) {
+  createDecision(input, options = {}) {
+      return executeModel(this, input, options, this.#createDecision);
+  }
+
+  async #createDecision(input, options) {
     return this.#perform(prepareJevDecision(input, this.#options), options);
   }
 
   async #perform({ request, native }, options) {
     const { data, meta: transport } = await this.#transport.request('POST', '/v1/systemone', native, options);
     const meta = { ...transport, requestedModel: request.model };
-    const decision = withResponseMeta(meta, () => validateNativeResult(data, request.questions, JEV_RESULT_OPTIONS));
+    const decision = withResponseMeta(meta, () => {
+        const result = validateNativeResult(data, request.questions, JEV_RESULT_OPTIONS);
+        // Compare the version using the same spelling as request selection.
+        const reported = result.model.trim();
+        check(!pinnedJev(request.model) || !pinnedJev(reported) || request.model === reported,
+            'Jev reported a different model.', 'INVALID_RESPONSE');
+        return result;
+    });
     return freezeJson({ decision, meta });
   }
 

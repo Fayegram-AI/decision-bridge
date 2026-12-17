@@ -1,9 +1,10 @@
+import type { ModelMetadata } from './index.mjs';
 /** Hosted Clef contracts, separate from the common and OpenAI Decisions formats. */
 import type { State, Instructions, ChoiceCriteria, ScoreCriteria, JsonValue, TransportOptions,
     TransportMetadata } from './index.mjs';
 
-export type CloudflareDecisionModel = 'clef' | 'clef-flash' | 'clef-omni'
-    | '@cf/cloudflare/clef' | '@cf/cloudflare/clef-flash' | '@cf/cloudflare/clef-omni';
+export type CloudflareDecisionModel = 'clef-2' | 'clef' | 'clef-flash' | 'clef-omni'
+    | '@cf/cloudflare/clef-2' | '@cf/cloudflare/clef' | '@cf/cloudflare/clef-flash' | '@cf/cloudflare/clef-omni';
 export type CloudflareDecisionImage = string | {
     readonly content_type: 'image/png' | 'image/jpeg' | 'image/webp'; readonly base64: string;
 };
@@ -55,8 +56,8 @@ export interface CloudflareGatewayOptions {
         readonly backoff?: 'constant' | 'linear' | 'exponential' };
 }
 export interface CloudflareAIBinding {
-    run(model: '@cf/cloudflare/clef' | '@cf/cloudflare/clef-flash' | '@cf/cloudflare/clef-omni',
-        input: Omit<CloudflareDecisionRequest, 'model' | 'options'> & { readonly model: 'clef' | 'clef-flash' | 'clef-omni' },
+    run(model: '@cf/cloudflare/clef-2' | '@cf/cloudflare/clef' | '@cf/cloudflare/clef-flash' | '@cf/cloudflare/clef-omni',
+        input: Omit<CloudflareDecisionRequest, 'model' | 'options'> & { readonly model: 'clef-2' | 'clef' | 'clef-flash' | 'clef-omni' },
         options?: { readonly signal?: AbortSignal; readonly returnRawResponse?: boolean;
             readonly rejectIfBusy?: boolean; readonly gateway?: CloudflareBindingGatewayOptions }): Promise<unknown>;
 }
@@ -67,7 +68,7 @@ export type CloudflareBindingGatewayOptions = Omit<CloudflareGatewayOptions, 're
         readonly maxAttempts?: 1 | 2 | 3 | 4 | 5;
     };
 };
-type CommonOptions = {
+type CommonOptions = import('./index.mjs').ModelPolicy & {
     model?: CloudflareDecisionModel;
     /** Defaults to false. Enabling it requires binding transport and no retries. */
     rejectIfBusy?: boolean;
@@ -78,7 +79,7 @@ export type CloudflareDecisionsOptions = CommonOptions & (
     | (Omit<TransportOptions, 'fetchImpl'> & { transport: 'binding'; ai: CloudflareAIBinding;
         accountId?: never; apiKey?: never; baseURL?: never; fetchImpl?: never })
 );
-export interface CloudflareTransportMetadata extends TransportMetadata { readonly gatewayLogId?: string; }
+export interface CloudflareTransportMetadata extends TransportMetadata, ModelMetadata { readonly gatewayLogId?: string; }
 export type CloudflareDecisionsMetadata = {
     readonly usage: CloudflareDecisionUsage;
     readonly answers: Readonly<Record<string, { readonly type: 'noul' | 'choice' | 'score'; readonly confidence?: number }>>;

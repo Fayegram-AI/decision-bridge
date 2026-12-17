@@ -1,6 +1,5 @@
 {
     "schemaVersion": 1,
     "provider": "jev",
-    "model": "jev-latest",
     "timeoutMs": 30000
 }

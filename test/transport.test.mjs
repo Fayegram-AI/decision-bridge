@@ -119,6 +119,52 @@ test('actual HTTP integration posts and reads a mixed native response', async t 
   assert.equal(result.meta.requestId, 'http-fixture');
 });
 
+test('HTTP refuses redirect statuses without a second request', async t => {
+    const paths = [];
+    const cases = new Map();
+    for (const status of [301, 302, 303, 307, 308]) {
+        cases.set(`/redirect/${status}`, { status, headers: { location: '/destination' } });
+        cases.set(`/redirect/${status}/no-location`, { status, headers: {} });
+    }
+    cases.set('/not-modified', { status: 304, headers: {} });
+    const baseURL = await localServer(t, (req, res) => {
+        paths.push(req.url);
+        req.resume();
+        const fixture = cases.get(req.url);
+        if (fixture) res.writeHead(fixture.status, fixture.headers).end();
+        else res.end('{}');
+    });
+    const transport = new JsonTransport({ baseURL, headers: { authorization: 'Bearer fixture' },
+        fetchImpl(url, init) {
+            // Workerd with an older compatibility date accepts manual mode.
+            assert.equal(init.redirect, 'manual');
+            return globalThis.fetch(url, init);
+        } });
+    for (const [path, { status }] of cases) {
+        await assert.rejects(transport.request('POST', path, {}),
+            status === 304 ? { code: 'HTTP_ERROR', status, attempts: 1 }
+                : { code: 'NETWORK_ERROR', attempts: 1 });
+    }
+    assert.deepEqual(paths, [...cases.keys()]);
+});
+
+test('HTTP rejects a response marked as redirected by a custom fetch', async t => {
+    const paths = [];
+    const baseURL = await localServer(t, (req, res) => {
+        paths.push(req.url);
+        if (req.url === '/redirect') {
+            res.writeHead(302, { location: '/destination' }).end();
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+    });
+    // Observe the consequence of a wrapper that fails to honor the supplied mode.
+    const transport = new JsonTransport({ baseURL,
+        fetchImpl: (url, init) => globalThis.fetch(url, { ...init, redirect: 'follow' }) });
+    await assert.rejects(transport.request('GET', '/redirect'), { code: 'NETWORK_ERROR', attempts: 1 });
+    assert.deepEqual(paths, ['/redirect', '/destination']);
+});
+
 test('default fetch uses the global receiver required by browser fetch', async () => {
   const original = globalThis.fetch;
   globalThis.fetch = function () {

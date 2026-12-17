@@ -67,7 +67,7 @@ test('Jev text defaults preserve the existing protocol without experimental head
 test('Jev capabilities require opt-in and distinguish known box-capable selectors', () => {
     assert.equal(new JevProvider({ apiKey: 'fixture' }).getCapabilities().images, false);
     const provider = providerFor();
-    for (const model of ['jev-latest', 'jev-preview', 'jev-1.14.0', 'jev-1.15.0', 'jev-2.0.0']) {
+    for (const model of ['jev-latest', 'jev-preview', 'jev-1.14.0', 'jev-1.15.0', 'jev-1.16.0', 'jev-2.0.0']) {
         assert.equal(provider.getCapabilities(model).boxes, true);
     }
     for (const model of ['jev-1.13.0', 'jev-test']) assert.equal(provider.getCapabilities(model).boxes, false);
@@ -266,4 +266,72 @@ try {
 `;
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 10000 });
     assert.equal(result.status, 0, result.stderr);
+});
+
+test('Jev 1.16 keeps image and long-context opt-ins across native, bridge, routing and CLI calls', async t => {
+    const { createDecisionRouter } = await import('../src/routing/index.mjs');
+    const { runCli } = await import('../src/cli/main.mjs');
+    const { streams } = await import('./support.mjs');
+    const sent = [];
+    const model = 'jev-1.16.0';
+    const fetchImpl = async (url, init) => {
+        if (init.method === 'GET') return Response.json({ models: [{ name: model }, { name: 'private-build' }] });
+        const body = JSON.parse(init.body);
+        sent.push([body.model, init.headers['TypeSafe-Danger-Zone-Images'], init.headers['TypeSafe-Danger-Zone-Long-Context']]);
+        return Response.json({ ...jevResponse(body), model: body.model });
+    };
+    const provider = createProvider({ ...options, model, fetchImpl });
+    assert.equal(provider.getCapabilities().boxes, true);
+    assert.deepEqual((await provider.listModels()).models.map(card => card.name), [model, 'private-build']);
+    assert.equal((await provider.createDecision({ ...native, model })).decision.model, model);
+    assert.equal((await createBridge({ provider }).evaluate(common)).meta.reportedModel, model);
+    const router = createDecisionRouter({ defaultRoute: 'jev', routes: { jev: { model,
+        config: { apiKey: 'fixture', fetchImpl, dangerZone: options.dangerZone } } } });
+    assert.equal((await router.evaluate(common)).meta.modelOrigin, 'route');
+    t.mock.method(globalThis, 'fetch', fetchImpl);
+    for (const [input, flags] of [[common, []], [native, ['--native']]]) {
+        const io = streams();
+        io.stdin.end(JSON.stringify({ ...input, model }));
+        assert.equal(await runCli(['evaluate', '-', '--jev-images', '--jev-long-context', ...flags],
+            { ...io, env: { TYPESAFE_API_KEY: 'fixture' } }), 0, io.error());
+    }
+    assert.deepEqual(sent, Array(5).fill([model, 'true', 'true']));
+    const plain = createProvider({ apiKey: 'fixture', model, fetchImpl });
+    assert.equal(plain.getCapabilities().boxes, false);
+    await assert.rejects(plain.evaluate(common), { code: 'UNSUPPORTED_CAPABILITY' });
+    assert.equal(sent.length, 5);
+});
+
+test('the packaged custom delegation example owns its public selector', async t => {
+    const { createProvider: createProject } = await import('../examples/custom/decision-provider.mjs');
+    const sent = [];
+    const provider = createProject({ apiKey: 'fixture', fetchImpl: async (_, init) => {
+        const body = JSON.parse(init.body);
+        sent.push(body.model);
+        return Response.json(jevResponse(body));
+    } });
+    const result = await createBridge({ provider }).evaluate({ state: 'test', questions: { q: noul('Yes?') } });
+    assert.deepEqual(sent, ['jev-latest']);
+    assert.equal(result.meta.requestedModel, 'project/jev-latest');
+    assert.equal(result.model, 'jev-1.14.0');
+});
+
+test('Jev preflight measures the outgoing ID and keeps the original selector in diagnostics', async () => {
+    const { createDecisionRouter } = await import('../src/routing/index.mjs');
+    const model = '  jev-1.16.0  ';
+    const input = { state: 'Invoice', questions: { q: noul('Paid?') }, model };
+    const bytes = Buffer.byteLength(JSON.stringify({ ...input, model: model.trim() }));
+    const cfg = { type: 'jev', apiKey: 'fixture', maxRequestBytes: bytes, fetchImpl: async (_, init) => {
+        assert.equal(Buffer.byteLength(init.body), bytes);
+        const body = JSON.parse(init.body);
+        return Response.json({ ...jevResponse(body), model: body.model });
+    } };
+    const provider = createProvider(cfg);
+    const router = createDecisionRouter({ defaultRoute: 'j', routes: { j: { config: cfg } } });
+    for (const client of [provider, createBridge({ provider }), router]) {
+        const { meta } = await client.evaluate(input);
+        assert.deepEqual([meta.requestedModel, meta.resolvedModel], [model, model.trim()]);
+    }
+    assert.throws(() => createProvider({ ...cfg, maxRequestBytes: bytes - 1 }).validateRequest(input),
+        { code: 'REQUEST_TOO_LARGE' });
 });

@@ -19,13 +19,13 @@ test('native OpenRouter IDs, default endpoint, discovery and common metadata', a
         return Response.json(decision);
     } });
     const result = await createBridge({ provider }).evaluate({ state: 'Evidence', questions });
-    assert.equal(calls[0].url, 'https://openrouter.ai/api/alpha/decisions');
+    assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/decisions');
     assert.equal(result.meta.provider, 'openrouter-decisions');
     assert.equal(result.meta.openRouter.usage.cost, 0.001);
     assert.equal(result.meta.upstreamProvider, 'upstream');
     assert.equal(result.answers.q.confidence, undefined);
     assert.equal((await provider.listModels()).models[0].name, 'vendor/new-model');
-    assert.equal(calls[1].url, 'https://openrouter.ai/api/v1/models?endpoints=%2Fapi%2Falpha%2Fdecisions');
+    assert.equal(calls[1].url, 'https://openrouter.ai/api/v1/models?output_modalities=decisions');
 });
 
 test('OpenRouter System One rejects discovery locally and still dispatches inference', async () => {
@@ -88,11 +88,11 @@ test('native validation rejects malformed routing and media before dispatch', as
 
 test('nested domain objects remain ordinary JSON across model IDs', async () => {
     const state = { data: { type: 'input_audio', input_audio: { domainValue: 'ordinary JSON' } } };
-    const provider = native({ fetchImpl: async (_url, init) => {
+    const provider = native({ model: undefined, fetchImpl: async (_url, init) => {
         assert.deepEqual(JSON.parse(init.body).state, state);
         return Response.json(decision);
     } });
-    await provider.createDecision({ state, questions });
+    await provider.createDecision({ model: 'vendor/item', state, questions });
     await provider.createDecision({ model: 'cloudflare/clef-omni', state, questions });
 });
 
@@ -113,13 +113,13 @@ test('ordered media retains its sequence and upstream model errors keep their st
 
 test('OpenRouter extraction preserves optional fields, PDFs, common images and saved provenance', async () => {
     const fields = { name: { type: 'text' } };
-    const data = { model: 'served', answers: { name: { type: 'text', value: 'Ada', span: [0, 3] } }, usage: decision.usage, state_text: null };
+    const data = { model: 'served', answers: { name: { type: 'extract_text', value: 'Ada', span: [0, 3] } }, usage: decision.usage, state_text: null };
     const calls = [];
     const provider = createExtractionProvider({ type: 'openrouter-extraction', model: 'vendor/extract', apiKey: 'fixture',
         fetchImpl: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return Response.json(data); } });
     const request = { state: 'Ada', fields };
     const result = await provider.extract(request);
-    assert.equal(calls[0].url, 'https://openrouter.ai/api/alpha/extractions');
+    assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/decisions');
     assert.equal(Object.hasOwn(result.extraction, 'truncated'), false);
     assert.equal(result.extraction.state_text, null);
     assert.deepEqual(provider.validateResult(result, request), result);

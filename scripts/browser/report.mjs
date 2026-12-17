@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export const engines = ['chromium', 'firefox', 'webkit'];
 // Each scenario has an independent expected number of loopback inference requests.
 export const dispatchCounts = {
-    page: 0, worker: 0, nativeFetchDefault: 1, nativeFetchInjected: 1, foreignRequest: 1,
+    page: 0, worker: 0, nativeFetchDefault: 1, nativeFetchInjected: 1, redirectRefusal: 1, foreignRequest: 1,
     foreignSignal: 1, foreignResponse: 0, foreignCancellation: 0, invalidInputs: 0, sharedCatalog: 0,
 };
 
